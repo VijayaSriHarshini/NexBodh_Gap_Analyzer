@@ -1,0 +1,187 @@
+"""SQLite database management and schema initialization for Edvanta."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = Path(os.environ.get("EDVANTA_DB_PATH", str(DATA_DIR / "edvanta.db")))
+
+
+def get_connection() -> sqlite3.Connection:
+    """Create a configured SQLite connection with foreign keys and dict-like rows."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
+
+
+@contextmanager
+def db_session() -> Iterator[sqlite3.Connection]:
+    """Transactional database session context manager."""
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS students (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    roll_no TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL,
+    semester INTEGER NOT NULL CHECK(semester BETWEEN 1 AND 8),
+    attendance_pct REAL NOT NULL DEFAULT 80.0,
+    target_score REAL NOT NULL DEFAULT 80.0,
+    timeout_minutes INTEGER NOT NULL DEFAULT 2,
+    is_demo INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    last_activity_at REAL NOT NULL,
+    timeout_seconds INTEGER NOT NULL,
+    expires_at REAL NOT NULL,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    short_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    department TEXT NOT NULL,
+    credits INTEGER NOT NULL DEFAULT 4,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS topics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    difficulty_level INTEGER NOT NULL CHECK(difficulty_level BETWEEN 1 AND 3),
+    prerequisites TEXT NOT NULL DEFAULT '',
+    key_concepts TEXT NOT NULL DEFAULT '',
+    UNIQUE(subject_id, name),
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS quiz_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    subject_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL,
+    assessment_title TEXT NOT NULL,
+    assessment_type TEXT NOT NULL DEFAULT 'Quiz',
+    score REAL NOT NULL,
+    max_score REAL NOT NULL CHECK(max_score > 0),
+    percentage REAL NOT NULL,
+    time_spent_mins REAL NOT NULL DEFAULT 20.0,
+    attendance_at_quiz REAL NOT NULL DEFAULT 80.0,
+    taken_date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS resources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    duration_mins INTEGER NOT NULL DEFAULT 30,
+    url TEXT NOT NULL,
+    tags TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS resource_progress (
+    student_id INTEGER NOT NULL,
+    resource_id INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('bookmarked', 'completed')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (student_id, resource_id),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS study_plan_checks (
+    student_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (student_id, topic_id),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS practice_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    subject_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL,
+    difficulty TEXT NOT NULL,
+    total_questions INTEGER NOT NULL,
+    correct_answers INTEGER NOT NULL,
+    percentage REAL NOT NULL,
+    time_spent_secs INTEGER NOT NULL DEFAULT 0,
+    quiz_score_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE,
+    FOREIGN KEY (quiz_score_id) REFERENCES quiz_scores(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_quiz_student ON quiz_scores(student_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_subject ON quiz_scores(subject_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_topic ON quiz_scores(topic_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_date ON quiz_scores(taken_date);
+CREATE INDEX IF NOT EXISTS idx_resources_topic ON resources(topic_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_student ON sessions(student_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+"""
+
+
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """Safely migrate older Edvanta databases missing new auth/timeout columns."""
+    existing = {r["name"] for r in conn.execute("PRAGMA table_info(students)").fetchall()}
+    migrations = [
+        ("password_hash", "ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),
+        ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 15"),
+        ("is_demo", "ALTER TABLE students ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"),
+    ]
+    for col, sql in migrations:
+        if col not in existing:
+            conn.execute(sql)
+
+
+def init_db() -> None:
+    """Create all tables and indexes if they do not exist."""
+    with db_session() as conn:
+        conn.executescript(SCHEMA_SQL)
+        _ensure_columns(conn)

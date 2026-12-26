@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+.venv/
+venv/
+vendor/
+*.zip
+data/*-wal
+data/*-shm
+data/learnpulse.db
+data/edvantha.db
+.DS_Store

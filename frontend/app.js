@@ -1,0 +1,1336 @@
+/* Edvanta — Private Student Learning Gap Analyzer SPA (Silent Backend Auto-Logout) */
+
+(function () {
+  const TOKEN_KEY = "edvanta_session_token";
+  const FIXED_TIMEOUT_SECS = 120; // Backend enforces 2-minute inactivity expiry
+  const HEARTBEAT_THROTTLE_MS = 25000;
+
+  const state = {
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    student: null,
+    session: null,
+    expiresAtMs: 0,
+    lastHeartbeatMs: 0,
+    sessionCheckTimer: null,
+    view: "analyzer",
+    curriculum: null,
+    report: null,
+    resources: [],
+    mapFilter: "all",
+    simulatedSubjects: {},
+    streak: 0,
+    activeQuiz: null,
+    quizIdx: 0,
+    quizAnswers: [],
+    quizStartedAt: null,
+  };
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function initials(name) {
+    return String(name || "S")
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || "")
+      .join("") || "S";
+  }
+
+  function syncSessionTimer(sessionInfo) {
+    state.session = sessionInfo || { timeout_seconds: FIXED_TIMEOUT_SECS, remaining_seconds: FIXED_TIMEOUT_SECS };
+    const rem = Math.max(0, Number(state.session.remaining_seconds ?? FIXED_TIMEOUT_SECS));
+    state.expiresAtMs = Date.now() + rem * 1000;
+  }
+
+  function startSessionTicker() {
+    stopSessionTicker();
+    // Silently confirm expiry with backend without showing any countdown UI to the user
+    state.sessionCheckTimer = setInterval(() => {
+      if (!state.token || !state.expiresAtMs) return;
+      if (Date.now() >= state.expiresAtMs) {
+        fetch("/api/auth/me", { headers: { Authorization: `Bearer ${state.token}` } })
+          .then((res) => {
+            if (res.status === 401) {
+              performLogout("Your session expired due to inactivity. Please sign in again.");
+              return null;
+            }
+            return res.json();
+          })
+          .then((data) => {
+            if (data?.session) syncSessionTimer(data.session);
+          })
+          .catch(() => {});
+      }
+    }, 10000);
+  }
+
+  function stopSessionTicker() {
+    if (state.sessionCheckTimer) {
+      clearInterval(state.sessionCheckTimer);
+      state.sessionCheckTimer = null;
+    }
+  }
+
+  function registerUserActivity() {
+    if (!state.token) return;
+    const now = Date.now();
+    if (now - state.lastHeartbeatMs < HEARTBEAT_THROTTLE_MS) return;
+    state.lastHeartbeatMs = now;
+
+    fetch("/api/auth/heartbeat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${state.token}` },
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          performLogout("Your session expired due to inactivity. Please sign in again.");
+          return null;
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (data?.session) syncSessionTimer(data.session);
+      })
+      .catch(() => {});
+  }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.token) {
+      headers.Authorization = `Bearer ${state.token}`;
+    }
+    const res = await fetch(path, { ...opts, headers });
+    if (res.status === 401 && state.token && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
+      let msg = "Your session expired due to inactivity. Please sign in again.";
+      try {
+        const err = await res.json();
+        msg = err.detail || msg;
+      } catch (_) {}
+      performLogout(msg);
+      throw new Error(msg);
+    }
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const err = await res.json();
+        msg = err.detail || err.message || msg;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    return res.json();
+  }
+
+  async function downloadWithAuth(path, fallbackName) {
+    try {
+      const res = await fetch(path, { headers: { Authorization: `Bearer ${state.token}` } });
+      if (res.status === 401) {
+        performLogout("Your session expired due to inactivity. Please sign in again.");
+        return;
+      }
+      if (!res.ok) throw new Error("Export failed.");
+      const blob = await res.blob();
+      const disp = res.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = match ? match[1] : fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function toast(msg, isError = false) {
+    const box = $("#toast-container");
+    const el = document.createElement("div");
+    el.className = `toast${isError ? " error" : ""}`;
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      setTimeout(() => el.remove(), 220);
+    }, 3200);
+  }
+
+  function statusBadge(status) {
+    if (status === "Critical Gap" || status === "At Risk") return `<span class="badge badge-risk">${esc(status)}</span>`;
+    if (status === "Needs Review" || status === "Needs Focus") return `<span class="badge badge-warn">${esc(status)}</span>`;
+    if (status === "Not Assessed") return `<span class="badge badge-neutral">Not Assessed</span>`;
+    return `<span class="badge badge-good">${esc(status)}</span>`;
+  }
+
+  function clearWorkspaceDOM() {
+    state.activeQuiz = null;
+    state.quizIdx = 0;
+    state.quizAnswers = [];
+    state.streak = 0;
+    state.mapFilter = "all";
+    state.simulatedSubjects = {};
+    $("#practice-streak-val").textContent = "0";
+    $("#practice-launcher").classList.remove("hidden");
+    $("#quiz-stage").classList.add("hidden");
+    $("#quiz-stage").innerHTML = "";
+    $("#quiz-summary-stage").classList.add("hidden");
+    $("#quiz-summary-stage").innerHTML = "";
+    $("#topic-mastery-map").innerHTML = "";
+    $("#interactive-checklist").innerHTML = "";
+    $("#resources-grid").innerHTML = "";
+    $("#student-history-table").innerHTML = "";
+    $("#progress-strengths-chips").innerHTML = "";
+    $("#csv-upload-result").classList.add("hidden");
+    $("#csv-upload-result").textContent = "";
+    $("#form-add-score").reset();
+    $("#score-date").value = new Date().toISOString().slice(0, 10);
+    $("#score-max").value = "20";
+    $$("#map-filter-pills .filter-pill").forEach((p) => p.classList.toggle("active", p.dataset.filter === "all"));
+    closeTopicDrawer();
+  }
+
+  function showAuthScreen(bannerMessage = "") {
+    $("#app-workspace").classList.add("hidden");
+    $("#settings-backdrop").classList.add("hidden");
+    $("#account-dropdown").classList.add("hidden");
+    clearWorkspaceDOM();
+    switchAuthTab("login");
+    $("#auth-screen").classList.remove("hidden");
+
+    const banner = $("#auth-timeout-banner");
+    if (bannerMessage) {
+      banner.textContent = bannerMessage;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  function showWorkspace() {
+    $("#auth-screen").classList.add("hidden");
+    $("#app-workspace").classList.remove("hidden");
+    renderAccountChrome();
+    startSessionTicker();
+  }
+
+  function renderAccountChrome() {
+    const s = state.student;
+    if (!s) return;
+    $("#top-avatar").textContent = initials(s.name);
+    $("#top-student-name").textContent = s.name;
+    $("#acct-name").textContent = s.name + (s.is_demo ? " (Demo)" : "");
+    $("#acct-email").textContent = s.email || s.roll_no;
+  }
+
+  async function performLogout(bannerMessage = "") {
+    const tok = state.token;
+    stopSessionTicker();
+    state.token = "";
+    state.student = null;
+    state.report = null;
+    state.session = null;
+    state.expiresAtMs = 0;
+    localStorage.removeItem(TOKEN_KEY);
+
+    if (tok) {
+      fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}` },
+      }).catch(() => {});
+    }
+    showAuthScreen(bannerMessage);
+  }
+
+  function switchAuthTab(tab) {
+    const isLogin = tab === "login";
+    $("#auth-tab-login").classList.toggle("active", isLogin);
+    $("#auth-tab-login").setAttribute("aria-selected", String(isLogin));
+    $("#auth-tab-register").classList.toggle("active", !isLogin);
+    $("#auth-tab-register").setAttribute("aria-selected", String(!isLogin));
+    $("#form-login").classList.toggle("hidden", !isLogin);
+    $("#form-register").classList.toggle("hidden", isLogin);
+    $("#login-error").classList.add("hidden");
+    $("#register-error").classList.add("hidden");
+  }
+
+  function switchView(viewName) {
+    state.view = viewName;
+    $$(".view").forEach((v) => v.classList.remove("active"));
+    $(`#view-${viewName}`).classList.add("active");
+    $$(".nav-pill").forEach((p) => p.classList.toggle("active", p.dataset.view === viewName));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    $("#account-dropdown").classList.add("hidden");
+
+    if (viewName === "plan" && state.report) {
+      renderChecklistSection();
+      loadResources();
+    }
+    if (viewName === "practice") populateQuizTopics();
+    if (viewName === "progress" && state.report) {
+      renderProgressView();
+      loadStudentHistory();
+    }
+  }
+
+  async function bootstrap() {
+    bindEvents();
+    $("#score-date").value = new Date().toISOString().slice(0, 10);
+
+    try {
+      state.curriculum = await api("/api/curriculum");
+      populateCurriculumSelects();
+    } catch (err) {
+      toast(`Failed to load curriculum: ${err.message}`, true);
+    }
+
+    if (state.token) {
+      try {
+        const me = await api("/api/auth/me");
+        state.student = me.student;
+        syncSessionTimer(me.session);
+        state.report = await api("/api/me/report");
+        if (state.report.session) syncSessionTimer(state.report.session);
+        showWorkspace();
+        renderAllActiveViews();
+      } catch (_) {
+        showAuthScreen("Your previous session expired due to inactivity. Please sign in again.");
+      }
+    } else {
+      showAuthScreen();
+    }
+
+    fetch("/api/ml/metrics")
+      .then((r) => r.json())
+      .then((m) => {
+        $("#model-accuracy-pill").textContent = `ML ${m.classifier_accuracy}% CV`;
+      })
+      .catch(() => {});
+  }
+
+  function bindEvents() {
+    ["mousemove", "keydown", "click", "scroll", "touchstart"].forEach((evt) => {
+      window.addEventListener(evt, registerUserActivity, { passive: true });
+    });
+
+    $("#auth-tab-login").addEventListener("click", () => switchAuthTab("login"));
+    $("#auth-tab-register").addEventListener("click", () => switchAuthTab("register"));
+    $("#form-login").addEventListener("submit", handleLogin);
+    $("#form-register").addEventListener("submit", handleRegister);
+    $("#btn-try-demo").addEventListener("click", handleDemoLogin);
+
+    $("#brand-home-link").addEventListener("click", (e) => {
+      e.preventDefault();
+      switchView("analyzer");
+    });
+    $$(".nav-pill").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+
+    $("#account-menu-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("#account-dropdown").classList.toggle("hidden");
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".profile-picker-wrap")) {
+        $("#account-dropdown").classList.add("hidden");
+      }
+    });
+    $("#dd-logout-btn").addEventListener("click", () => performLogout("You signed out safely."));
+    $("#dd-settings-btn").addEventListener("click", openSettingsModal);
+    $("#hero-settings-btn").addEventListener("click", openSettingsModal);
+
+    // Settings modal
+    $("#settings-close-btn").addEventListener("click", () => $("#settings-backdrop").classList.add("hidden"));
+    $("#settings-cancel-btn").addEventListener("click", () => $("#settings-backdrop").classList.add("hidden"));
+    $("#settings-backdrop").addEventListener("click", (e) => {
+      if (e.target === $("#settings-backdrop")) $("#settings-backdrop").classList.add("hidden");
+    });
+    $("#form-settings").addEventListener("submit", handleSaveSettings);
+
+    // Empty-state onboarding actions
+    ["#empty-start-diag-btn", "#card-start-diag-btn", "#btn-unlock-diag", "#btn-plan-start-diag", "#hero-diagnostic-btn"].forEach((sel) => {
+      $(sel).addEventListener("click", () => {
+        switchView("practice");
+        startDiagnosticQuiz();
+      });
+    });
+    $("#card-log-score-btn").addEventListener("click", () => {
+      switchView("progress");
+      setTimeout(() => $("#score-title").focus(), 180);
+    });
+    $("#card-import-csv-btn").addEventListener("click", () => {
+      switchView("progress");
+      setTimeout(() => $("#csv-file-input").click(), 180);
+    });
+
+    // Assessed Analyzer actions
+    $("#insight-practice-btn").addEventListener("click", launchWeakestTopicQuiz);
+    $("#btn-sim-practice").addEventListener("click", launchWeakestTopicQuiz);
+    $("#insight-plan-btn").addEventListener("click", () => switchView("plan"));
+    $("#insight-add-score-btn").addEventListener("click", () => {
+      switchView("progress");
+      setTimeout(() => $("#score-title").focus(), 180);
+    });
+    $("#btn-reset-sim").addEventListener("click", () => {
+      state.simulatedSubjects = {};
+      renderSimulatorAndRadar();
+    });
+
+    // Topic Map filter pills
+    $$("#map-filter-pills .filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.mapFilter = btn.dataset.filter;
+        $$("#map-filter-pills .filter-pill").forEach((p) => p.classList.toggle("active", p === btn));
+        renderTopicMasteryMap();
+      });
+    });
+
+    $("#drawer-close-btn").addEventListener("click", closeTopicDrawer);
+    $("#drawer-backdrop").addEventListener("click", closeTopicDrawer);
+
+    // Practice studio
+    $("#btn-launch-diagnostic").addEventListener("click", startDiagnosticQuiz);
+    $("#btn-launch-adaptive").addEventListener("click", startAdaptiveQuiz);
+
+    // Resources
+    ["#res-search-input", "#res-subject-filter", "#res-type-filter", "#res-diff-filter"].forEach((sel) => {
+      $(sel).addEventListener(sel.includes("search") ? "input" : "change", () => loadResources());
+    });
+
+    // Progress & Report
+    $("#score-subject").addEventListener("change", populateScoreTopics);
+    $("#form-add-score").addEventListener("submit", handleAddScore);
+    $("#trajectory-subject-filter").addEventListener("change", renderTrajectory);
+    $("#btn-print-report").addEventListener("click", () => window.print());
+    $("#btn-export-csv").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=csv", "edvanta_report.csv"));
+    $("#btn-export-json").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=json", "edvanta_report.json"));
+
+    const dz = $("#csv-dropzone");
+    const fi = $("#csv-file-input");
+    $("#csv-browse-btn").addEventListener("click", () => fi.click());
+    fi.addEventListener("change", () => fi.files?.[0] && uploadCSV(fi.files[0]));
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer?.files?.[0]) uploadCSV(e.dataTransfer.files[0]);
+    });
+  }
+
+  function finishAuth(data, welcomeToast) {
+    clearWorkspaceDOM();
+    state.token = data.token;
+    state.student = data.student;
+    state.report = data.report;
+    state.lastHeartbeatMs = Date.now();
+    localStorage.setItem(TOKEN_KEY, data.token);
+    syncSessionTimer(data.session);
+    showWorkspace();
+    switchView("analyzer");
+    renderAllActiveViews();
+    toast(welcomeToast);
+  }
+
+  async function parseResponseJson(res) {
+    const text = await res.text();
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch (_) {
+      return { detail: res.ok ? "" : (text && text.length < 120 ? text : "Server temporarily unavailable. Please try again.") };
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    const errBox = $("#login-error");
+    const btn = $("#btn-login-submit");
+    errBox.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Signing in…";
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: $("#login-email").value.trim(),
+          password: $("#login-password").value,
+        }),
+      });
+      const data = await parseResponseJson(res);
+      if (!res.ok) throw new Error(data.detail || "Could not sign in.");
+      $("#form-login").reset();
+      finishAuth(data, `Welcome back, ${data.student.name}!`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Sign In to My Workspace";
+    }
+  }
+
+  async function handleDemoLogin() {
+    const errBox = $("#login-error");
+    const btn = $("#btn-try-demo");
+    errBox.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Loading demo…";
+    try {
+      const res = await fetch("/api/auth/demo", { method: "POST" });
+      const data = await parseResponseJson(res);
+      if (!res.ok) throw new Error(data.detail || "Demo unavailable.");
+      finishAuth(data, "Signed into the interactive Edvanta demo workspace!");
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Try Interactive Demo Account →";
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    const errBox = $("#register-error");
+    const btn = $("#btn-register-submit");
+    errBox.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Creating account…";
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("#reg-name").value.trim(),
+          email: $("#reg-email").value.trim(),
+          password: $("#reg-password").value,
+          department: $("#reg-dept").value,
+          semester: Number($("#reg-sem").value),
+          target_score: Number($("#reg-target").value) || 82,
+        }),
+      });
+      const data = await parseResponseJson(res);
+      if (!res.ok) throw new Error(data.detail || "Could not create account.");
+      $("#form-register").reset();
+      finishAuth(data, `Welcome to Edvanta, ${data.student.name}! Take the 6-Q diagnostic to begin.`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Create My Private Account →";
+    }
+  }
+
+  function openSettingsModal() {
+    $("#account-dropdown").classList.add("hidden");
+    if (!state.student) return;
+    $("#set-name").value = state.student.name;
+    $("#set-dept").value = state.student.department;
+    $("#set-sem").value = String(state.student.semester);
+    $("#set-target").value = state.student.target_score;
+    $("#set-att").value = state.student.attendance_pct;
+    $("#settings-backdrop").classList.remove("hidden");
+  }
+
+  async function handleSaveSettings(e) {
+    e.preventDefault();
+    try {
+      const data = await api("/api/auth/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("#set-name").value.trim(),
+          department: $("#set-dept").value,
+          semester: Number($("#set-sem").value),
+          target_score: Number($("#set-target").value) || 82,
+          attendance_pct: Number($("#set-att").value) || 80,
+        }),
+      });
+      state.student = data.student;
+      state.report = data.report;
+      if (data.session) syncSessionTimer(data.session);
+      renderAccountChrome();
+      renderAllActiveViews();
+      $("#settings-backdrop").classList.add("hidden");
+      toast("Account & goals updated!");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function populateCurriculumSelects() {
+    const subjects = state.curriculum?.subjects || [];
+    $("#score-subject").innerHTML = subjects
+      .map((s) => `<option value="${s.id}">${esc(s.code)} — ${esc(s.name)}</option>`)
+      .join("");
+    $("#res-subject-filter").innerHTML =
+      `<option value="">All Subjects</option>` +
+      subjects.map((s) => `<option value="${s.id}">${esc(s.short_name)} — ${esc(s.name)}</option>`).join("");
+    $("#trajectory-subject-filter").innerHTML =
+      `<option value="all">All Subjects</option>` +
+      subjects.map((s) => `<option value="${esc(s.short_name)}">${esc(s.short_name)} · ${esc(s.name)}</option>`).join("");
+    populateScoreTopics();
+  }
+
+  function populateScoreTopics() {
+    const sid = Number($("#score-subject").value);
+    const subj = state.curriculum?.subjects?.find((s) => s.id === sid);
+    $("#score-topic").innerHTML = (subj?.topics || [])
+      .map((t) => `<option value="${t.id}">${esc(t.name)}</option>`)
+      .join("");
+  }
+
+  function renderAllActiveViews() {
+    renderAnalyzer();
+    populateQuizTopics();
+    if (state.view === "plan") {
+      renderChecklistSection();
+      loadResources();
+    }
+    if (state.view === "progress") {
+      renderProgressView();
+      loadStudentHistory();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // VIEW 1: GAP ANALYZER (Empty-state aware — NO fake topic map!)
+  // ------------------------------------------------------------------
+  function renderAnalyzer() {
+    const r = state.report;
+    if (!r) return;
+    const s = r.student;
+    const sm = r.summary;
+
+    if (!sm.has_assessments) {
+      const firstName = s.name.split(/\s+/)[0] || "there";
+      $("#empty-welcome-title").textContent = `Welcome, ${firstName}! Let's discover your real learning gaps.`;
+      $("#analyzer-empty-state").classList.remove("hidden");
+      $("#analyzer-data-view").classList.add("hidden");
+      return;
+    }
+
+    $("#analyzer-empty-state").classList.add("hidden");
+    $("#analyzer-data-view").classList.remove("hidden");
+
+    EVCharts.renderReadinessRing($("#analyzer-readiness-ring"), sm.overall_avg, 122, 11);
+    $("#student-identity-line").textContent = `${s.name} · ${s.department} Sem ${s.semester} · Target ${s.target_score}%`;
+    const headline =
+      sm.overall_avg >= 76
+        ? "Strong momentum overall"
+        : sm.overall_avg >= 58
+        ? "Focused gaps to close"
+        : "Foundations need a reset";
+    $("#readiness-headline").textContent = headline;
+    $("#readiness-subtext").textContent = `${sm.critical_gaps_count} critical gap${sm.critical_gaps_count === 1 ? "" : "s"} · ${sm.weak_topics_count} topic${sm.weak_topics_count === 1 ? "" : "s"} below 74%`;
+
+    $("#analyzer-mini-stats").innerHTML = `
+      <div class="mini-stat"><span class="mini-stat-val">${sm.predicted_next_score != null ? `${sm.predicted_next_score}%` : "—"}</span><span class="mini-stat-lbl">Next-Quiz Forecast</span></div>
+      <div class="mini-stat"><span class="mini-stat-val">${sm.strong_topics_count}</span><span class="mini-stat-lbl">Strong Topics</span></div>
+      <div class="mini-stat"><span class="mini-stat-val">${sm.study_plan_total ? `${sm.study_plan_completed}/${sm.study_plan_total}` : "0"}</span><span class="mini-stat-lbl">Plan Completed</span></div>
+    `;
+
+    $("#analyzer-ai-summary").textContent = r.ai_summary;
+    $("#insight-practice-btn").textContent = sm.weak_topics_count > 0 ? "Practice Weakest Topic" : "Practice Any Topic";
+
+    // Only show Radar + What-If Simulator once >= 3 subjects have real assessments!
+    if (sm.subjects_assessed_count >= 3) {
+      $("#radar-sim-section").classList.remove("hidden");
+      $("#radar-locked-banner").classList.add("hidden");
+      renderSimulatorAndRadar();
+    } else {
+      $("#radar-sim-section").classList.add("hidden");
+      $("#radar-locked-banner").classList.remove("hidden");
+      const need = 3 - sm.subjects_assessed_count;
+      $("#radar-locked-text").textContent = `You've assessed ${sm.subjects_assessed_count} subject${sm.subjects_assessed_count === 1 ? "" : "s"} so far. Assess ${need} more subject${need === 1 ? "" : "s"} to unlock the full Subject Mastery Radar & What-If Simulator.`;
+    }
+
+    renderTopicMasteryMap();
+  }
+
+  function renderSimulatorAndRadar() {
+    const r = state.report;
+    if (!r) return;
+    const activeSubjects = r.subjects.filter((s) => s.has_data);
+    if (activeSubjects.length < 3) return;
+
+    activeSubjects.forEach((s) => {
+      if (state.simulatedSubjects[s.short_name] == null) {
+        state.simulatedSubjects[s.short_name] = s.avg_score;
+      }
+    });
+
+    EVCharts.renderRadar($("#analyzer-radar-chart"), activeSubjects, state.simulatedSubjects, r.student.target_score);
+
+    const sliderTargets = [...activeSubjects].sort((a, b) => a.avg_score - b.avg_score).slice(0, 4);
+    $("#sim-sliders-container").innerHTML = sliderTargets
+      .map((s) => {
+        const simVal = state.simulatedSubjects[s.short_name] ?? s.avg_score;
+        const delta = simVal - s.avg_score;
+        return `
+        <div class="sim-row">
+          <div class="sim-row-top">
+            <span style="font-weight:600;color:#141E24;">${esc(s.short_name)} <span style="font-weight:400;color:#6B7880;font-size:12px;">· ${esc(s.name)}</span></span>
+            <span class="mono" style="font-weight:700;font-size:12.5px;color:${delta > 0.5 ? "#2563EB" : "#46545D"};">
+              <span id="sim-lbl-${esc(s.short_name)}">${Math.round(simVal)}%</span>
+              ${delta > 0.5 ? `<span style="font-size:11px;">(+${Math.round(delta)})</span>` : ""}
+            </span>
+          </div>
+          <input type="range" class="sim-range whatif-slider" data-subj="${esc(s.short_name)}" min="20" max="98" value="${Math.round(simVal)}" />
+        </div>`;
+      })
+      .join("");
+
+    const updateSimOutcome = () => {
+      const baseVals = activeSubjects.map((s) => s.avg_score);
+      const simVals = activeSubjects.map((s) => state.simulatedSubjects[s.short_name] ?? s.avg_score);
+      const baseAvg = baseVals.reduce((a, b) => a + b, 0) / baseVals.length;
+      const projAvg = simVals.reduce((a, b) => a + b, 0) / simVals.length;
+      const delta = projAvg - baseAvg;
+      $("#sim-base-val").textContent = `${baseAvg.toFixed(1)}%`;
+      $("#sim-proj-val").textContent = `${projAvg.toFixed(1)}%`;
+      $("#sim-delta-badge").textContent = `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}%`;
+      $("#sim-delta-badge").className = `badge ${delta > 0.2 ? "badge-good" : "badge-neutral"}`;
+    };
+    updateSimOutcome();
+
+    $$(".whatif-slider").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const key = inp.dataset.subj;
+        state.simulatedSubjects[key] = Number(inp.value);
+        $(`#sim-lbl-${key}`).textContent = `${inp.value}%`;
+        EVCharts.renderRadar($("#analyzer-radar-chart"), activeSubjects, state.simulatedSubjects, r.student.target_score);
+        updateSimOutcome();
+      });
+    });
+  }
+
+  function renderTopicMasteryMap() {
+    const r = state.report;
+    if (!r) return;
+    let list = [...(r.all_topic_gaps || [])];
+
+    if (state.mapFilter === "critical") list = list.filter((t) => t.mastery_score < 56);
+    if (state.mapFilter === "review") list = list.filter((t) => t.mastery_score >= 56 && t.mastery_score < 74);
+    if (state.mapFilter === "strong") list = list.filter((t) => t.mastery_score >= 74);
+
+    if (!list.length) {
+      $("#topic-mastery-map").innerHTML = `<div style="grid-column:1/-1;padding:18px;color:#6B7880;text-align:center;">No assessed topics in this filter band.</div>`;
+      return;
+    }
+
+    $("#topic-mastery-map").innerHTML = list
+      .map((t) => {
+        const tier = t.mastery_score < 56 ? "critical" : t.mastery_score < 74 ? "review" : "strong";
+        const barCol = tier === "critical" ? "#C44230" : tier === "review" ? "#D98A1C" : "#1F8A5B";
+        return `
+          <button class="topic-tile ${tier}" data-tid="${t.topic_id}">
+            <div class="tile-top">
+              <span class="badge badge-neutral">${esc(t.subject_short)}</span>
+              <span class="tile-score" style="color:${barCol};">${t.mastery_score}%</span>
+            </div>
+            <div class="tile-name">${esc(t.topic_name)}</div>
+            <div class="tile-bar"><div class="tile-bar-fill" style="width:${Math.min(100, t.mastery_score)}%;background:${barCol};"></div></div>
+            <div class="tile-foot">
+              <span>${esc(t.status)}</span>
+              <span>Click to inspect →</span>
+            </div>
+          </button>`;
+      })
+      .join("");
+
+    $$("#topic-mastery-map .topic-tile").forEach((btn) => {
+      btn.addEventListener("click", () => openTopicDrawer(Number(btn.dataset.tid)));
+    });
+  }
+
+  function openTopicDrawer(topicId) {
+    const t = state.report?.all_topic_gaps?.find((x) => x.topic_id === topicId);
+    if (!t) return;
+
+    $("#drw-subject-badge").textContent = `${t.subject_short} · ${t.subject_name}`;
+    $("#drw-title").textContent = t.topic_name;
+    $("#drawer-backdrop").classList.remove("hidden");
+    $("#topic-drawer").classList.remove("hidden");
+
+    const matchedRes = state.report?.recommendations?.find((rec) => rec.topic_id === topicId);
+    const barCol = t.mastery_score < 56 ? "#C44230" : t.mastery_score < 74 ? "#D98A1C" : "#1F8A5B";
+
+    $("#drawer-body").innerHTML = `
+      <div class="drawer-section" style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div class="muted-xs">Current Mastery</div>
+          <div class="mono" style="font-size:28px;font-weight:700;color:${barCol};">${t.mastery_score}%</div>
+        </div>
+        <div style="text-align:right;">
+          ${statusBadge(t.status)}
+          <div class="muted-xs" style="margin-top:6px;">${t.attempts} attempt${t.attempts === 1 ? "" : "s"} · Urgency ${t.urgency_score}</div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="field-label">Quick Update My Confidence</div>
+        <p class="muted-xs" style="margin-bottom:10px;">Just revised this topic? Slide to log a quick self-check update.</p>
+        <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:13px;">
+          <span>New Self-Rating</span>
+          <strong class="mono" id="drw-rate-val" style="color:#0D5C54;">${Math.round(t.mastery_score)}%</strong>
+        </div>
+        <input id="drw-rate-slider" type="range" class="sim-range teal-thumb" min="10" max="100" value="${Math.round(t.mastery_score)}" />
+        <button id="drw-save-rate-btn" class="btn btn-primary btn-sm btn-full mt-12">Save Self-Check &amp; Recalculate</button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="field-label">What to Focus On</div>
+        <div style="font-size:13px;color:#46545D;margin-bottom:8px;"><strong>Prerequisite:</strong> ${esc(t.prerequisites)}</div>
+        <div style="font-size:13px;color:#46545D;"><strong>Key Concepts:</strong> ${esc(t.key_concepts)}</div>
+      </div>
+
+      ${matchedRes ? `
+      <div class="drawer-section">
+        <div class="field-label">Top Matched Free Resource</div>
+        <div style="font-weight:700;font-size:14px;">${esc(matchedRes.title)}</div>
+        <div class="muted-xs" style="margin:3px 0 8px;">${esc(matchedRes.provider)} · ${esc(matchedRes.resource_type)} · ${matchedRes.duration_mins} min</div>
+        <a href="${esc(matchedRes.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Resource ↗</a>
+      </div>` : ""}
+
+      <button id="drw-practice-btn" class="btn btn-amber btn-full">Practice ${esc(t.topic_name)} Now →</button>
+    `;
+
+    const slider = $("#drw-rate-slider");
+    slider.addEventListener("input", () => {
+      $("#drw-rate-val").textContent = `${slider.value}%`;
+    });
+    $("#drw-save-rate-btn").addEventListener("click", async () => {
+      try {
+        const updated = await api(`/api/me/topics/${topicId}/self-rate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mastery_pct: Number(slider.value) }),
+        });
+        state.report = updated;
+        if (updated.session) syncSessionTimer(updated.session);
+        state.simulatedSubjects = {};
+        renderAllActiveViews();
+        closeTopicDrawer();
+        toast(`Updated ${t.topic_name} to ${slider.value}%!`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+    $("#drw-practice-btn").addEventListener("click", () => {
+      closeTopicDrawer();
+      switchView("practice");
+      setTimeout(() => {
+        populateQuizTopics();
+        $("#quiz-topic-select").value = String(topicId);
+        startAdaptiveQuiz();
+      }, 120);
+    });
+  }
+
+  function closeTopicDrawer() {
+    $("#drawer-backdrop").classList.add("hidden");
+    $("#topic-drawer").classList.add("hidden");
+  }
+
+  // ------------------------------------------------------------------
+  // VIEW 2: DIAGNOSTIC & ADAPTIVE PRACTICE
+  // ------------------------------------------------------------------
+  function populateQuizTopics() {
+    const sel = $("#quiz-topic-select");
+    const weak = state.report?.weak_topics || [];
+    const all = state.curriculum?.topics || [];
+    let html = weak[0]
+      ? `<option value="">Auto-pick my #1 gap (${esc(weak[0].subject_short)}: ${esc(weak[0].topic_name)})</option>`
+      : `<option value="">Starter foundational topic (auto-picked)</option>`;
+    if (weak.length) {
+      html += `<optgroup label="My Weak Topics">` +
+        weak.map((t) => `<option value="${t.topic_id}">${esc(t.subject_short)} · ${esc(t.topic_name)} (${t.mastery_score}%)</option>`).join("") +
+        `</optgroup>`;
+    }
+    html += `<optgroup label="All Engineering Topics">` +
+      all.map((t) => {
+        const subj = state.curriculum.subjects.find((s) => s.id === t.subject_id);
+        return `<option value="${t.id}">${esc(subj?.short_name || "")} · ${esc(t.name)}</option>`;
+      }).join("") + `</optgroup>`;
+    sel.innerHTML = html;
+  }
+
+  function launchWeakestTopicQuiz() {
+    const weakest = state.report?.weak_topics?.[0];
+    switchView("practice");
+    setTimeout(() => {
+      populateQuizTopics();
+      if (weakest) $("#quiz-topic-select").value = String(weakest.topic_id);
+      startAdaptiveQuiz();
+    }, 100);
+  }
+
+  async function startDiagnosticQuiz() {
+    try {
+      const qz = await api("/api/practice/diagnostic");
+      state.activeQuiz = qz;
+      state.quizIdx = 0;
+      state.quizAnswers = [];
+      state.quizStartedAt = Date.now();
+      $("#practice-launcher").classList.add("hidden");
+      $("#quiz-summary-stage").classList.add("hidden");
+      $("#quiz-stage").classList.remove("hidden");
+      renderQuizQuestion();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function startAdaptiveQuiz() {
+    const params = new URLSearchParams({
+      difficulty: $("#quiz-difficulty-select").value,
+      count: $("#quiz-count-select").value,
+    });
+    if ($("#quiz-topic-select").value) params.set("topic_id", $("#quiz-topic-select").value);
+    try {
+      const qz = await api(`/api/practice/generate?${params.toString()}`);
+      qz.mode = "adaptive";
+      state.activeQuiz = qz;
+      state.quizIdx = 0;
+      state.quizAnswers = [];
+      state.quizStartedAt = Date.now();
+      $("#practice-launcher").classList.add("hidden");
+      $("#quiz-summary-stage").classList.add("hidden");
+      $("#quiz-stage").classList.remove("hidden");
+      renderQuizQuestion();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function resetQuizStage() {
+    state.activeQuiz = null;
+    $("#practice-launcher").classList.remove("hidden");
+    $("#quiz-stage").classList.add("hidden");
+    $("#quiz-summary-stage").classList.add("hidden");
+  }
+
+  function renderQuizQuestion() {
+    const qz = state.activeQuiz;
+    const i = state.quizIdx;
+    const q = qz.questions[i];
+    const progress = ((i + 1) / qz.total_questions) * 100;
+    const ans = state.quizAnswers[i];
+    const isLast = i === qz.total_questions - 1;
+
+    const opts = q.options
+      .map((opt, oi) => {
+        let cls = "quiz-opt";
+        if (ans !== undefined) {
+          if (oi === q.correct_index) cls += " correct";
+          else if (oi === ans) cls += " wrong";
+        }
+        return `<button class="${cls}" data-oi="${oi}" ${ans !== undefined ? "disabled" : ""}><span class="opt-key">${String.fromCharCode(65 + oi)}</span><span>${esc(opt)}</span></button>`;
+      })
+      .join("");
+
+    $("#quiz-stage").innerHTML = `
+      <div class="card quiz-shell">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge ${qz.mode === "diagnostic" ? "badge-amber" : "badge-accent"}">${qz.mode === "diagnostic" ? "Full Diagnostic" : "Adaptive Drill"} · ${esc(q.subject_short)}</span>
+            <span class="badge badge-neutral">${esc(q.topic_name)}</span>
+          </div>
+          <span class="mono muted-xs">${i + 1} / ${qz.total_questions}</span>
+        </div>
+        <div class="quiz-progress-bar"><div class="quiz-progress-fill" style="width:${progress}%"></div></div>
+        <div class="quiz-prompt">${esc(q.prompt)}</div>
+        <div class="quiz-options">${opts}</div>
+        <div id="quiz-hint-slot"></div>
+        ${ans !== undefined ? `<div class="quiz-feedback ${ans === q.correct_index ? "good" : "bad"}"><strong>${ans === q.correct_index ? "Correct!" : "Good try!"}</strong> ${esc(q.explanation)}</div>` : ""}
+        <div class="setup-footer">
+          <div style="display:flex;gap:8px;">
+            <button id="btn-q-hint" class="btn btn-ghost btn-sm">Hint</button>
+            <button id="btn-q-exit" class="btn btn-ghost btn-sm">Exit</button>
+          </div>
+          ${ans !== undefined ? `<button id="btn-q-next" class="btn btn-primary">${isLast ? "Finish & Unlock My Results" : "Next Question →"}</button>` : `<span class="muted-xs">Pick an option to check immediately</span>`}
+        </div>
+      </div>`;
+
+    $$("#quiz-stage .quiz-opt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = Number(btn.dataset.oi);
+        state.quizAnswers[i] = chosen;
+        if (chosen === q.correct_index) state.streak += 1;
+        else state.streak = 0;
+        $("#practice-streak-val").textContent = String(state.streak);
+        renderQuizQuestion();
+      });
+    });
+
+    $("#btn-q-hint").addEventListener("click", () => {
+      $("#quiz-hint-slot").innerHTML = `<div class="quiz-hint-box"><strong>Hint:</strong> ${esc(q.hint)}</div>`;
+    });
+    $("#btn-q-exit").addEventListener("click", resetQuizStage);
+    const next = $("#btn-q-next");
+    if (next) {
+      next.addEventListener("click", () => {
+        if (isLast) finishQuiz();
+        else {
+          state.quizIdx += 1;
+          renderQuizQuestion();
+        }
+      });
+    }
+  }
+
+  async function finishQuiz() {
+    const qz = state.activeQuiz;
+    const elapsed = Math.max(12, Math.round((Date.now() - state.quizStartedAt) / 1000));
+    const correct = qz.questions.reduce((acc, q, i) => acc + (state.quizAnswers[i] === q.correct_index ? 1 : 0), 0);
+
+    try {
+      let pct = Math.round((correct / qz.total_questions) * 100);
+      if (qz.mode === "diagnostic") {
+        const res = await api("/api/practice/diagnostic/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            time_spent_secs: elapsed,
+            answers: qz.questions.map((q, i) => ({
+              subject_id: q.subject_id,
+              topic_id: q.topic_id,
+              correct: state.quizAnswers[i] === q.correct_index,
+            })),
+          }),
+        });
+        state.report = res.report;
+        if (res.report.session) syncSessionTimer(res.report.session);
+        pct = res.percentage;
+      } else {
+        const res = await api("/api/practice/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic_id: qz.topic_id,
+            difficulty: qz.adaptive_difficulty,
+            total_questions: qz.total_questions,
+            correct_answers: correct,
+            time_spent_secs: elapsed,
+          }),
+        });
+        state.report = res.report;
+        if (res.report.session) syncSessionTimer(res.report.session);
+        pct = res.percentage;
+      }
+
+      state.simulatedSubjects = {};
+      renderAllActiveViews();
+
+      $("#quiz-stage").classList.add("hidden");
+      $("#quiz-summary-stage").classList.remove("hidden");
+      const col = pct >= 75 ? "#1F8A5B" : pct >= 55 ? "#D98A1C" : "#C44230";
+
+      $("#quiz-summary-stage").innerHTML = `
+        <div class="card quiz-shell" style="text-align:center;">
+          <span class="badge badge-good">Your Gap Map Is Now Unlocked</span>
+          <div class="mono" style="font-size:46px;font-weight:700;color:${col};margin:10px 0 4px;">${pct}%</div>
+          <p style="color:#46545D;font-size:15px;">You got <strong>${correct} out of ${qz.total_questions}</strong> right in ${elapsed}s.</p>
+          <div style="display:flex;justify-content:center;gap:10px;margin-top:22px;flex-wrap:wrap;">
+            <button id="btn-sum-retry" class="btn btn-secondary">Take Another Quiz</button>
+            <button id="btn-sum-map" class="btn btn-primary">Open My Gap Map →</button>
+          </div>
+        </div>`;
+
+      $("#btn-sum-retry").addEventListener("click", resetQuizStage);
+      $("#btn-sum-map").addEventListener("click", () => {
+        resetQuizStage();
+        switchView("analyzer");
+      });
+      toast("Your real mastery map has been updated!");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // VIEW 3: STUDY PLAN & RESOURCES
+  // ------------------------------------------------------------------
+  function renderChecklistSection() {
+    const sm = state.report?.summary;
+    const plan = state.report?.study_plan || [];
+
+    if (!sm?.has_assessments || !plan.length) {
+      $("#plan-checklist-card").classList.add("hidden");
+      $("#plan-empty-banner").classList.toggle("hidden", Boolean(sm?.has_assessments));
+      $("#plan-subtitle").textContent = sm?.has_assessments
+        ? "No weak topics below 74% right now — explore resources below to push even further."
+        : "Complete your first diagnostic quiz or log scores to unlock your personalized recovery plan.";
+      return;
+    }
+
+    $("#plan-empty-banner").classList.add("hidden");
+    $("#plan-checklist-card").classList.remove("hidden");
+    $("#plan-subtitle").textContent = "Check off your weekly recovery steps and explore free engineering resources matched to your gaps.";
+
+    const done = plan.filter((p) => p.completed).length;
+    const pct = (done / plan.length) * 100;
+
+    EVCharts.renderReadinessRing($("#plan-progress-ring"), pct, 56, 6);
+    const label = document.createElement("span");
+    label.className = "muted-xs";
+    label.innerHTML = `<strong class="mono" style="color:#141E24;">${done}/${plan.length}</strong> done`;
+    $("#plan-progress-ring").appendChild(label);
+
+    $("#interactive-checklist").innerHTML = plan
+      .map(
+        (p) => `
+      <div class="check-card${p.completed ? " done" : ""}">
+        <button class="check-box" data-tid="${p.topic_id}" data-done="${p.completed ? "1" : "0"}" aria-label="Toggle ${esc(p.topic_name)} complete">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+        <div style="flex:1;">
+          <div class="check-title">${esc(p.subject_short)}: ${esc(p.topic_name)}</div>
+          <div class="check-desc">${esc(p.action)} <span class="mono">(~${p.estimated_mins} min)</span></div>
+        </div>
+      </div>`
+      )
+      .join("");
+
+    $$("#interactive-checklist .check-box").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = Number(btn.dataset.tid);
+        const nextDone = btn.dataset.done !== "1";
+        try {
+          await api(`/api/me/checklist/${tid}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ completed: nextDone }),
+          });
+          const item = state.report.study_plan.find((x) => x.topic_id === tid);
+          if (item) item.completed = nextDone;
+          state.report.summary.study_plan_completed = state.report.study_plan.filter((x) => x.completed).length;
+          renderChecklistSection();
+          renderAnalyzer();
+          toast(nextDone ? "Marked complete!" : "Moved back to active plan.");
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  async function loadResources() {
+    const params = new URLSearchParams();
+    if ($("#res-subject-filter").value) params.set("subject_id", $("#res-subject-filter").value);
+    if ($("#res-type-filter").value) params.set("resource_type", $("#res-type-filter").value);
+    if ($("#res-diff-filter").value) params.set("difficulty", $("#res-diff-filter").value);
+    if ($("#res-search-input").value.trim()) params.set("search", $("#res-search-input").value.trim());
+
+    try {
+      const data = await api(`/api/me/resources?${params.toString()}`);
+      state.resources = data.resources;
+      renderResources();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function renderResources() {
+    const grid = $("#resources-grid");
+    if (!state.resources.length) {
+      grid.innerHTML = `<div class="card muted-xs" style="grid-column:1/-1;text-align:center;">No resources match those filters.</div>`;
+      return;
+    }
+
+    grid.innerHTML = state.resources
+      .map((res) => {
+        const done = res.progress_status === "completed";
+        const saved = res.progress_status === "bookmarked";
+        const diffCls = res.difficulty === "Foundational" ? "badge-good" : res.difficulty === "Intermediate" ? "badge-warn" : "badge-neutral";
+        const fitBadge = res.match_score != null
+          ? `<span class="resource-match">${res.match_score}% fit</span>`
+          : `<span class="badge badge-accent">Starter Guide</span>`;
+        return `
+          <article class="resource-card${done ? " completed" : ""}">
+            <div class="resource-top">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge-neutral">${esc(res.subject_short)}</span>
+                <span class="badge ${diffCls}">${esc(res.difficulty)}</span>
+              </div>
+              ${fitBadge}
+            </div>
+            <div>
+              <h3 class="resource-title">${esc(res.title)}</h3>
+              <div class="resource-provider">${esc(res.provider)} · ${esc(res.resource_type)} · ${res.duration_mins} min</div>
+            </div>
+            <p class="resource-summary">${esc(res.summary)}</p>
+            <div class="resource-reason">${esc(res.reason)}</div>
+            <div class="resource-actions">
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm ${saved ? "btn-primary" : "btn-secondary"} btn-res-stat" data-rid="${res.id}" data-stat="${saved ? "" : "bookmarked"}">${saved ? "Saved" : "Save"}</button>
+                <button class="btn btn-sm ${done ? "btn-primary" : "btn-ghost"} btn-res-stat" data-rid="${res.id}" data-stat="${done ? "" : "completed"}">${done ? "✓ Done" : "Done"}</button>
+              </div>
+              <a href="${esc(res.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">Open ↗</a>
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    $$("#resources-grid .btn-res-stat").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/api/me/resources/${btn.dataset.rid}/status`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: btn.dataset.stat || null }),
+          });
+          await loadResources();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // VIEW 4: PROGRESS & REPORT (truthful dashes for new users!)
+  // ------------------------------------------------------------------
+  function renderProgressView() {
+    const r = state.report;
+    if (!r) return;
+    const sm = r.summary;
+    const s = r.student;
+
+    $("#progress-subtitle").textContent = `${s.name} (${s.department} Sem ${s.semester}) · Target ${s.target_score}%`;
+    $("#progress-kpis").innerHTML = `
+      <div class="kpi-card"><div class="kpi-label">Overall Mastery</div><div class="kpi-value">${sm.overall_avg != null ? `${sm.overall_avg}%` : "—"}</div><div class="kpi-foot">${sm.total_assessments} assessment${sm.total_assessments === 1 ? "" : "s"} logged</div></div>
+      <div class="kpi-card"><div class="kpi-label">ML Next Forecast</div><div class="kpi-value">${sm.predicted_next_score != null ? `${sm.predicted_next_score}%` : "—"}</div><div class="kpi-foot">${statusBadge(sm.risk_tier)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Target Gap</div><div class="kpi-value">${sm.target_gap != null ? `${sm.target_gap}%` : "—"}</div><div class="kpi-foot">To reach ${sm.target_score}%</div></div>
+      <div class="kpi-card"><div class="kpi-label">Resources Finished</div><div class="kpi-value">${sm.completed_resources_count}</div><div class="kpi-foot">${sm.bookmarked_resources_count} saved for later</div></div>
+    `;
+
+    $("#progress-strengths-chips").innerHTML = r.strong_topics.length
+      ? r.strong_topics.slice(0, 8).map((t) => `<span class="strength-chip">${esc(t.subject_short)} · ${esc(t.topic_name)} <span class="mono">${t.mastery_score}%</span></span>`).join("")
+      : `<span class="muted-xs">${sm.has_assessments ? "Build topics above 74% to collect strengths here!" : "Complete your first quiz to discover your strong topics."}</span>`;
+
+    renderTrajectory();
+  }
+
+  function renderTrajectory() {
+    const r = state.report;
+    if (!r) return;
+    const f = $("#trajectory-subject-filter").value;
+    const pts = f === "all" ? r.timeline : r.timeline.filter((p) => p.subject_short === f);
+    EVCharts.renderTrajectoryLine($("#progress-trajectory-chart"), pts, r.student.target_score);
+  }
+
+  async function loadStudentHistory() {
+    const data = await api("/api/scores?limit=40");
+    if (!data.scores.length) {
+      $("#student-history-table").innerHTML = `<tbody><tr><td style="padding:18px;color:#6B7880;">No scores logged yet. Add a quiz score above or take the 6-question diagnostic!</td></tr></tbody>`;
+      return;
+    }
+    const head = `<thead><tr><th>Date</th><th>Subject / Topic</th><th>Assessment</th><th>Score</th><th class="no-print"></th></tr></thead>`;
+    const rows = data.scores
+      .map(
+        (r) => `
+      <tr>
+        <td class="mono" style="white-space:nowrap;font-size:12px;color:#6B7880;">${esc(r.taken_date)}</td>
+        <td><span class="badge badge-neutral">${esc(r.subject_short)}</span> ${esc(r.topic_name)}</td>
+        <td style="font-size:12.5px;color:#46545D;">${esc(r.assessment_title)}</td>
+        <td class="mono" style="white-space:nowrap;font-weight:700;color:${r.percentage < 56 ? "#C44230" : r.percentage < 74 ? "#B86E10" : "#1F8A5B"};">${r.score}/${r.max_score} (${r.percentage}%)</td>
+        <td class="no-print" style="text-align:right;"><button class="btn btn-danger-ghost btn-del-sc" data-id="${r.id}">Remove</button></td>
+      </tr>`
+      )
+      .join("");
+    $("#student-history-table").innerHTML = head + `<tbody>${rows}</tbody>`;
+    $$("#student-history-table .btn-del-sc").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/api/scores/${btn.dataset.id}`, { method: "DELETE" });
+          state.simulatedSubjects = {};
+          state.report = await api("/api/me/report");
+          renderAllActiveViews();
+          toast("Removed score & updated gap analysis.");
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  async function handleAddScore(e) {
+    e.preventDefault();
+    const btn = $("#btn-save-score");
+    const scoreVal = Number($("#score-val").value);
+    const maxVal = Number($("#score-max").value);
+    if (scoreVal > maxVal) {
+      toast("Marks got cannot exceed Out Of marks.", true);
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    try {
+      const res = await api("/api/scores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject_id: Number($("#score-subject").value),
+          topic_id: Number($("#score-topic").value),
+          assessment_title: $("#score-title").value.trim(),
+          assessment_type: $("#score-type").value,
+          score: scoreVal,
+          max_score: maxVal,
+          taken_date: $("#score-date").value,
+        }),
+      });
+      $("#score-title").value = "";
+      $("#score-val").value = "";
+      state.simulatedSubjects = {};
+      state.report = await api("/api/me/report");
+      if (state.report.session) syncSessionTimer(state.report.session);
+      renderAllActiveViews();
+      toast(`Saved ${res.percentage}%! Your gap map is refreshed.`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save Score & Refresh Gaps";
+    }
+  }
+
+  async function uploadCSV(file) {
+    const fd = new FormData();
+    fd.append("file", file);
+    const box = $("#csv-upload-result");
+    try {
+      const res = await api("/api/scores/upload", { method: "POST", body: fd });
+      box.className = "upload-result";
+      box.innerHTML = `Imported <strong>${res.inserted_scores}</strong> scores privately into your account.` +
+        (res.error_count ? ` (${res.error_count} skipped)` : "");
+      box.classList.remove("hidden");
+      state.simulatedSubjects = {};
+      state.report = await api("/api/me/report");
+      renderAllActiveViews();
+      toast(`Imported ${res.inserted_scores} scores!`);
+    } catch (err) {
+      box.className = "upload-result error";
+      box.textContent = err.message;
+      box.classList.remove("hidden");
+    } finally {
+      $("#csv-file-input").value = "";
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", bootstrap);
+})();

@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Edvanta — Private Student Learning Gap Analyzer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%230D5C54'/%3E%3Cpath d='M10 18L16 12L20 16L26 10' stroke='%23F8F7F3' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M10 25h16' stroke='%23E5A94C' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="Edvanta is a private, interactive AI learning gap analyzer built for every engineering student. Sign in privately, discover weak topics, practice adaptively, and get a personalized study plan." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- ============================================================ -->
+  <!-- AUTH GATE: Private Sign-In / Clean Create Account            -->
+  <!-- ============================================================ -->
+  <section id="auth-screen" class="auth-screen" aria-label="Sign in to Edvanta">
+    <div class="auth-shell">
+      <div class="auth-intro">
+        <div class="brand auth-brand">
+          <svg class="brand-logo" width="40" height="40" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#0D5C54"/>
+            <path d="M10 19L15.5 13.5L19.5 17.5L26 11" stroke="#F8F7F3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="26" cy="11" r="2.2" fill="#E5A94C"/>
+            <path d="M10 25.5H26" stroke="#E5A94C" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name" style="font-size:24px;">Edvanta</span>
+            <span class="brand-tag">Student Gap Analyzer</span>
+          </div>
+        </div>
+        <h1 class="auth-headline">Your private space to find learning gaps and close them fast.</h1>
+        <p class="auth-sub">Every engineering student gets a completely private workspace with zero public profile lists, adaptive quizzes, and real readiness simulation.</p>
+        <div class="auth-feature-list">
+          <div class="auth-feature-item">
+            <span class="feat-dot"></span>
+            <div><strong>Private student workspace</strong><div class="muted-xs">Only you can view your quiz scores, study plan, and progress reports.</div></div>
+          </div>
+          <div class="auth-feature-item">
+            <span class="feat-dot"></span>
+            <div><strong>Real data, zero fake baselines</strong><div class="muted-xs">Your mastery map unlocks after your first real diagnostic quiz or logged score.</div></div>
+          </div>
+          <div class="auth-feature-item">
+            <span class="feat-dot"></span>
+            <div><strong>Protected personal sessions</strong><div class="muted-xs">Your account stays secure and private on shared college devices.</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-card">
+        <div id="auth-timeout-banner" class="timeout-banner hidden" role="alert"></div>
+
+        <div class="auth-tabs" role="tablist">
+          <button type="button" id="auth-tab-login" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
+          <button type="button" id="auth-tab-register" class="auth-tab" role="tab" aria-selected="false">Create Account</button>
+        </div>
+
+        <!-- Sign In Form -->
+        <form id="form-login" class="stacked-form">
+          <div class="form-field">
+            <label for="login-email" class="field-label">Email or Roll ID</label>
+            <input id="login-email" type="text" class="input" placeholder="you@college.edu" autocomplete="username" required />
+          </div>
+          <div class="form-field">
+            <label for="login-password" class="field-label">Password</label>
+            <input id="login-password" type="password" class="input" placeholder="Enter your password" autocomplete="current-password" required />
+          </div>
+          <div id="login-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-full" id="btn-login-submit">Sign In to My Workspace</button>
+
+          <div class="auth-divider"><span>or explore with sample data</span></div>
+          <button type="button" id="btn-try-demo" class="btn btn-amber btn-full">Try Interactive Demo Account →</button>
+          <div class="muted-xs" style="text-align:center;">Demo credentials: <span class="mono">demo@edvanta.app</span> / <span class="mono">demo1234</span></div>
+        </form>
+
+        <!-- Clean Create Account Form (NO fake baseline sliders, NO timeout question) -->
+        <form id="form-register" class="stacked-form hidden">
+          <div class="form-field">
+            <label for="reg-name" class="field-label">Full Name *</label>
+            <input id="reg-name" type="text" class="input" placeholder="e.g. Ananya Rao" autocomplete="name" required />
+          </div>
+          <div class="form-field">
+            <label for="reg-email" class="field-label">Email Address *</label>
+            <input id="reg-email" type="email" class="input" placeholder="ananya@college.edu" autocomplete="email" required />
+          </div>
+          <div class="form-field">
+            <label for="reg-password" class="field-label">Password * (minimum 6 characters)</label>
+            <input id="reg-password" type="password" class="input" minlength="6" placeholder="Create a password" autocomplete="new-password" required />
+          </div>
+          <div class="form-row-3">
+            <div class="form-field">
+              <label for="reg-dept" class="field-label">Branch</label>
+              <select id="reg-dept" class="input">
+                <option value="CSE">CSE</option><option value="IT">IT</option>
+                <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
+                <option value="EEE">EEE</option><option value="MECH">MECH</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="reg-sem" class="field-label">Semester</label>
+              <select id="reg-sem" class="input">
+                <option value="1">Sem 1</option><option value="2">Sem 2</option>
+                <option value="3">Sem 3</option><option value="4">Sem 4</option>
+                <option value="5" selected>Sem 5</option><option value="6">Sem 6</option>
+                <option value="7">Sem 7</option><option value="8">Sem 8</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="reg-target" class="field-label">Target %</label>
+              <input id="reg-target" type="number" min="40" max="100" value="82" class="input" />
+            </div>
+          </div>
+          <div class="muted-xs" style="line-height:1.45;">Your account starts completely fresh — take the 6-question diagnostic or log quiz scores inside to build your mastery map.</div>
+
+          <div id="register-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-full" id="btn-register-submit">Create My Private Account →</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ -->
+  <!-- AUTHENTICATED WORKSPACE SHELL                                -->
+  <!-- ============================================================ -->
+  <div id="app-workspace" class="hidden">
+    <header class="topbar no-print" id="topbar">
+      <div class="topbar-inner">
+        <a href="#analyzer" class="brand" id="brand-home-link">
+          <svg class="brand-logo" width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#0D5C54"/>
+            <path d="M10 19L15.5 13.5L19.5 17.5L26 11" stroke="#F8F7F3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="26" cy="11" r="2.2" fill="#E5A94C"/>
+            <path d="M10 25.5H26" stroke="#E5A94C" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name">Edvanta</span>
+            <span class="brand-tag">Student Gap Analyzer</span>
+          </div>
+        </a>
+
+        <nav class="pill-nav" aria-label="Primary navigation">
+          <button class="nav-pill active" data-view="analyzer" id="tab-analyzer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/></svg>
+            <span>Gap Analyzer</span>
+          </button>
+          <button class="nav-pill" data-view="practice" id="tab-practice">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Diagnostic &amp; Quiz</span>
+          </button>
+          <button class="nav-pill" data-view="plan" id="tab-plan">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>Study Plan</span>
+          </button>
+          <button class="nav-pill" data-view="progress" id="tab-progress">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Progress &amp; Report</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="profile-picker-wrap">
+            <button id="account-menu-btn" class="profile-chip" aria-haspopup="true" aria-expanded="false">
+              <span class="avatar-dot" id="top-avatar">E</span>
+              <span class="profile-chip-name" id="top-student-name">Student</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div id="account-dropdown" class="profile-dropdown hidden">
+              <div class="account-summary">
+                <div style="font-weight:700;font-size:13.5px;" id="acct-name">Student</div>
+                <div class="muted-xs" id="acct-email">student@college.edu</div>
+              </div>
+              <div class="dropdown-actions">
+                <button type="button" id="dd-settings-btn" class="dropdown-item">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span>Account &amp; Goals</span>
+                </button>
+                <button type="button" id="dd-logout-btn" class="dropdown-item danger">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                  <span>Log Out</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container" id="main-content">
+      <!-- VIEW 1: GAP ANALYZER -->
+      <section id="view-analyzer" class="view active" aria-labelledby="heading-analyzer">
+        <!-- Brand-New User Welcome Empty State (NO topic mastery map shown until user has real data!) -->
+        <div id="analyzer-empty-state" class="empty-onboard hidden">
+          <div class="hero-strip">
+            <div class="hero-copy">
+              <h1 id="empty-welcome-title" class="hero-title">Welcome to Edvanta! Let's map your real learning gaps.</h1>
+              <p class="hero-sub">Because you're brand new, your Interactive Topic Mastery Map, Radar Chart, and Study Plan are intentionally locked until we have real assessment data from you — zero fake numbers.</p>
+            </div>
+            <div class="hero-cta-row">
+              <button id="empty-start-diag-btn" class="btn btn-amber">Start 6-Q Diagnostic →</button>
+            </div>
+          </div>
+
+          <div class="start-options-grid">
+            <div class="card start-option-card featured-launcher">
+              <span class="badge badge-amber" style="align-self:flex-start;">Step 1 · Recommended · ~2 Min</span>
+              <h2 class="launcher-title">Take the 6-Question Diagnostic</h2>
+              <p class="launcher-desc">Answer one question from each core subject (DSA, OS, DBMS, CN, DM, DLD). Instantly unlocks your real Subject Mastery Radar, Topic Map, and Study Plan.</p>
+              <button id="card-start-diag-btn" class="btn btn-amber btn-full mt-auto">Start Diagnostic Quiz →</button>
+            </div>
+
+            <div class="card start-option-card">
+              <span class="badge badge-accent" style="align-self:flex-start;">Already Have Marks?</span>
+              <h2 class="launcher-title">Log Your First Quiz Score</h2>
+              <p class="launcher-desc">Enter your real college quiz, lab, or midterm score to begin tracking topic mastery and getting ML-backed score forecasts.</p>
+              <button id="card-log-score-btn" class="btn btn-primary btn-full mt-auto">Log Quiz Score →</button>
+            </div>
+
+            <div class="card start-option-card">
+              <span class="badge badge-neutral" style="align-self:flex-start;">Bulk Import</span>
+              <h2 class="launcher-title">Upload Marksheet CSV</h2>
+              <p class="launcher-desc">Have multiple subject quiz scores in a spreadsheet? Import your CSV file straight into your private account in one step.</p>
+              <button id="card-import-csv-btn" class="btn btn-secondary btn-full mt-auto">Import CSV →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Assessed User View (Shown ONLY after >= 1 real assessment!) -->
+        <div id="analyzer-data-view" class="hidden">
+          <div class="hero-strip no-print">
+            <div class="hero-copy">
+              <h1 id="heading-analyzer" class="hero-title">Discover your exact learning gaps — and close them faster.</h1>
+              <p class="hero-sub">Your private Edvanta workspace powered by your real quiz &amp; diagnostic scores. Click any topic tile to inspect or practice.</p>
+            </div>
+            <div class="hero-cta-row">
+              <button id="hero-diagnostic-btn" class="btn btn-amber">Retake 6-Q Diagnostic →</button>
+              <button id="hero-settings-btn" class="btn btn-light">Account &amp; Goals</button>
+            </div>
+          </div>
+
+          <div class="snapshot-grid">
+            <div class="card readiness-card">
+              <div id="analyzer-readiness-ring" class="ring-container"></div>
+              <div class="readiness-meta">
+                <div class="eyebrow" id="student-identity-line">Loading profile…</div>
+                <div class="readiness-headline" id="readiness-headline">Analyzing mastery</div>
+                <div class="readiness-sub" id="readiness-subtext"></div>
+                <div class="mini-stat-row" id="analyzer-mini-stats"></div>
+              </div>
+            </div>
+
+            <div class="card ai-insight-card">
+              <div class="card-head-tight">
+                <span class="badge badge-accent">AI Personal Diagnosis</span>
+                <span class="mono muted-xs" id="model-accuracy-pill">ML ready</span>
+              </div>
+              <p class="insight-body" id="analyzer-ai-summary">Loading personalized insights…</p>
+              <div class="insight-actions no-print">
+                <button id="insight-practice-btn" class="btn btn-primary btn-sm">Practice Weakest Topic</button>
+                <button id="insight-plan-btn" class="btn btn-secondary btn-sm">Open Study Plan</button>
+                <button id="insight-add-score-btn" class="btn btn-ghost btn-sm">+ Log Quiz Score</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Radar + What-If Simulator (Shown only when >= 3 subjects assessed!) -->
+          <div id="radar-sim-section" class="grid-radar-sim hidden">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Subject Mastery Radar</h2>
+                  <p class="card-desc">Compare current mastery, personal target, and live What-If simulation</p>
+                </div>
+                <div class="radar-legend">
+                  <span><i class="dot-cur"></i>Current</span>
+                  <span><i class="dot-sim"></i>Simulated</span>
+                  <span><i class="dot-tgt"></i>Target</span>
+                </div>
+              </div>
+              <div id="analyzer-radar-chart" class="radar-wrap"></div>
+            </div>
+
+            <div class="card simulator-card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">What-If Readiness Simulator</h2>
+                  <p class="card-desc">Slide your weakest subjects up to preview your projected mastery jump live</p>
+                </div>
+                <button id="btn-reset-sim" class="btn btn-ghost btn-sm">Reset</button>
+              </div>
+              <div id="sim-sliders-container" class="sim-sliders"></div>
+              <div class="sim-outcome" id="sim-outcome-box">
+                <div>
+                  <div class="muted-xs">Projected Overall Mastery</div>
+                  <div class="sim-score-line">
+                    <span class="mono sim-now" id="sim-base-val">—</span>
+                    <span class="sim-arrow">→</span>
+                    <span class="mono sim-next" id="sim-proj-val">—</span>
+                    <span class="badge badge-good" id="sim-delta-badge">+0.0%</span>
+                  </div>
+                </div>
+                <button id="btn-sim-practice" class="btn btn-primary btn-sm">Target Top Gap</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Partial-data banner when user has 1–2 subjects assessed -->
+          <div id="radar-locked-banner" class="card unlock-banner hidden">
+            <div>
+              <h2 class="card-title">Unlock Your Full Subject Mastery Radar</h2>
+              <p class="card-desc" id="radar-locked-text">Assess a few more subjects to unlock the radar chart and What-If Readiness Simulator.</p>
+            </div>
+            <button id="btn-unlock-diag" class="btn btn-amber btn-sm">Take 6-Q Diagnostic →</button>
+          </div>
+
+          <!-- Interactive Topic Mastery Map (ONLY topics the student actually assessed!) -->
+          <div id="topic-map-card" class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Interactive Topic Mastery Map</h2>
+                <p class="card-desc">Showing only topics you have actually assessed — click any tile to inspect, self-rate, or practice</p>
+              </div>
+              <div class="filter-pills" id="map-filter-pills">
+                <button class="filter-pill active" data-filter="all">All Assessed</button>
+                <button class="filter-pill" data-filter="critical">Critical (&lt;56%)</button>
+                <button class="filter-pill" data-filter="review">Review (56–73%)</button>
+                <button class="filter-pill" data-filter="strong">Strong (≥74%)</button>
+              </div>
+            </div>
+            <div id="topic-mastery-map" class="topic-map-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: DIAGNOSTIC & ADAPTIVE QUIZ -->
+      <section id="view-practice" class="view" aria-labelledby="heading-practice">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-practice" class="page-title">Diagnostic &amp; Adaptive Practice</h1>
+            <p class="page-subtitle">Run a quick cross-subject diagnostic or drill a specific engineering topic with fresh parametric problems.</p>
+          </div>
+          <div class="streak-pill" id="practice-streak-pill">
+            <span class="mono" id="practice-streak-val">0</span> correct streak
+          </div>
+        </div>
+
+        <div id="practice-launcher" class="launcher-grid">
+          <div class="card launcher-card featured-launcher">
+            <div class="badge badge-amber" style="align-self:flex-start;">Fastest Start · 2 Minutes</div>
+            <h2 class="launcher-title">6-Question Full Gap Diagnostic</h2>
+            <p class="launcher-desc">One curated problem from each core subject (DSA, OS, DBMS, CN, DM, DLD). Automatically maps your real weak subjects and unlocks your radar &amp; study plan.</p>
+            <ul class="check-feature-list">
+              <li>No previous exam marks required</li>
+              <li>Instant step-by-step explanations &amp; hints</li>
+              <li>Generates a real personal study plan</li>
+            </ul>
+            <button id="btn-launch-diagnostic" class="btn btn-amber btn-full">Start 6-Question Diagnostic →</button>
+          </div>
+
+          <div class="card launcher-card">
+            <div class="badge badge-accent" style="align-self:flex-start;">Targeted Mastery Drill</div>
+            <h2 class="launcher-title">Adaptive Topic Practice</h2>
+            <p class="launcher-desc">Pick any topic or let Edvanta choose your #1 assessed gap. Includes dynamic math questions (CIDR subnetting, FIFO page faults, TLB EMAT, CPU scheduling, K-maps).</p>
+            <div class="form-field mt-8">
+              <label for="quiz-topic-select" class="field-label">Topic to Practice</label>
+              <select id="quiz-topic-select" class="input"></select>
+            </div>
+            <div class="form-row-2 mt-8">
+              <div class="form-field">
+                <label for="quiz-difficulty-select" class="field-label">Difficulty</label>
+                <select id="quiz-difficulty-select" class="input">
+                  <option value="Adaptive">Adaptive (Auto-fit)</option>
+                  <option value="Foundational">Foundational</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="quiz-count-select" class="field-label">Questions</label>
+                <select id="quiz-count-select" class="input">
+                  <option value="3">3 Quick</option>
+                  <option value="5" selected>5 Standard</option>
+                  <option value="7">7 Deep</option>
+                </select>
+              </div>
+            </div>
+            <button id="btn-launch-adaptive" class="btn btn-primary btn-full mt-12">Generate Adaptive Quiz</button>
+          </div>
+        </div>
+
+        <div id="quiz-stage" class="hidden"></div>
+        <div id="quiz-summary-stage" class="hidden"></div>
+      </section>
+
+      <!-- VIEW 3: STUDY PLAN & RESOURCES -->
+      <section id="view-plan" class="view" aria-labelledby="heading-plan">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-plan" class="page-title">My Study Plan &amp; Resources</h1>
+            <p class="page-subtitle" id="plan-subtitle">Check off your weekly recovery steps and explore curated free engineering learning resources.</p>
+          </div>
+        </div>
+
+        <div id="plan-checklist-card" class="card roadmap-card hidden">
+          <div class="roadmap-head">
+            <div>
+              <h2 class="card-title">Personalized Weekly Recovery Checklist</h2>
+              <p class="card-desc">Click a checkbox as you finish revising each priority topic — saved privately to your account</p>
+            </div>
+            <div id="plan-progress-ring" class="plan-ring-wrap"></div>
+          </div>
+          <div id="interactive-checklist" class="checklist-grid"></div>
+        </div>
+
+        <div id="plan-empty-banner" class="card unlock-banner hidden">
+          <div>
+            <h2 class="card-title">Your Personal Study Plan Is Ready to Build</h2>
+            <p class="card-desc">Complete the 6-question diagnostic quiz or log quiz scores to generate your prioritized recovery checklist. Below are foundational starter guides you can browse anytime.</p>
+          </div>
+          <button id="btn-plan-start-diag" class="btn btn-amber btn-sm">Take 6-Q Diagnostic →</button>
+        </div>
+
+        <div class="filter-bar card">
+          <input id="res-search-input" type="search" class="input" placeholder="Search concepts, videos, labs, or providers…" aria-label="Search study resources" />
+          <select id="res-subject-filter" class="input" aria-label="Filter by subject"></select>
+          <select id="res-type-filter" class="input" aria-label="Filter by resource type">
+            <option value="">All Formats</option>
+            <option value="Video Lecture">Video Lecture</option>
+            <option value="Interactive Lab">Interactive Lab</option>
+            <option value="Study Guide">Study Guide</option>
+            <option value="Practice Set">Practice Set</option>
+            <option value="Textbook Chapter">Textbook Chapter</option>
+          </select>
+          <select id="res-diff-filter" class="input" aria-label="Filter by difficulty">
+            <option value="">All Levels</option>
+            <option value="Foundational">Foundational</option>
+            <option value="Intermediate">Intermediate</option>
+            <option value="Advanced">Advanced</option>
+          </select>
+        </div>
+
+        <div id="resources-grid" class="resources-grid"></div>
+      </section>
+
+      <!-- VIEW 4: PROGRESS & REPORT -->
+      <section id="view-progress" class="view" aria-labelledby="heading-progress">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-progress" class="page-title">My Progress &amp; Report</h1>
+            <p class="page-subtitle" id="progress-subtitle">Track how your scores improve over time, log new assessments, or export a shareable report.</p>
+          </div>
+          <div class="header-actions no-print">
+            <button id="btn-export-json" class="btn btn-secondary btn-sm">Export JSON</button>
+            <button id="btn-export-csv" class="btn btn-secondary btn-sm">Export CSV</button>
+            <button id="btn-print-report" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          </div>
+        </div>
+
+        <div id="progress-kpis" class="kpi-grid"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Score Trajectory Over Time</h2>
+              <p class="card-desc">Hover any dot to inspect the exact quiz, topic, and date</p>
+            </div>
+            <select id="trajectory-subject-filter" class="select-compact" aria-label="Filter trajectory by subject"></select>
+          </div>
+          <div id="progress-trajectory-chart" class="chart-wrap chart-tall"></div>
+        </div>
+
+        <div class="grid-two-equal no-print">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Log a Quiz or Exam Score</h2>
+                <p class="card-desc">Recalculates your topic mastery map and AI forecast instantly</p>
+              </div>
+            </div>
+            <form id="form-add-score" class="stacked-form">
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="score-subject" class="field-label">Subject</label>
+                  <select id="score-subject" class="input" required></select>
+                </div>
+                <div class="form-field">
+                  <label for="score-topic" class="field-label">Topic</label>
+                  <select id="score-topic" class="input" required></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="score-title" class="field-label">Assessment Name</label>
+                  <input id="score-title" type="text" class="input" placeholder="e.g. Midterm 1 or Unit Quiz" required />
+                </div>
+                <div class="form-field">
+                  <label for="score-date" class="field-label">Date</label>
+                  <input id="score-date" type="date" class="input" required />
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="form-field">
+                  <label for="score-val" class="field-label">Marks Got</label>
+                  <input id="score-val" type="number" step="0.5" min="0" class="input" placeholder="16" required />
+                </div>
+                <div class="form-field">
+                  <label for="score-max" class="field-label">Out Of</label>
+                  <input id="score-max" type="number" step="0.5" min="1" value="20" class="input" required />
+                </div>
+                <div class="form-field">
+                  <label for="score-type" class="field-label">Type</label>
+                  <select id="score-type" class="input">
+                    <option value="Quiz">Quiz</option>
+                    <option value="Midterm">Midterm</option>
+                    <option value="Lab">Lab</option>
+                    <option value="Assignment">Assignment</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" id="btn-save-score" class="btn btn-primary btn-full">Save Score &amp; Refresh Gaps</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Import My Scores (CSV)</h2>
+                <p class="card-desc">Upload your personal marksheet CSV right into your account</p>
+              </div>
+              <a href="/api/scores/template.csv" class="btn btn-secondary btn-sm">Template</a>
+            </div>
+            <div id="csv-dropzone" class="dropzone">
+              <input id="csv-file-input" type="file" accept=".csv" class="hidden-file" />
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <div class="dropzone-title">Drop CSV here or <button type="button" id="csv-browse-btn" class="link-btn">browse file</button></div>
+              <div class="dropzone-sub">subject_code, topic_name, score, max_score</div>
+            </div>
+            <div id="csv-upload-result" class="upload-result hidden"></div>
+
+            <div class="strengths-summary mt-16">
+              <h3 class="subhead" style="margin-bottom:8px;">My Strong Topics (≥74%)</h3>
+              <div id="progress-strengths-chips" class="chip-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">My Assessment History</h2>
+              <p class="card-desc">All quiz, diagnostic, self-check, and practice records for your account</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table id="student-history-table" class="data-table"></table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer no-print">
+      <div><strong>Edvanta</strong> · Private AI learning gap analyzer for every engineering student.</div>
+    </footer>
+  </div>
+
+  <!-- Topic Slide-Over Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="topic-drawer" class="topic-drawer hidden" aria-label="Topic details drawer">
+    <div class="drawer-head">
+      <div>
+        <span class="badge badge-neutral" id="drw-subject-badge">DSA</span>
+        <h2 class="drawer-title" id="drw-title">Topic Name</h2>
+      </div>
+      <button id="drawer-close-btn" class="icon-btn" aria-label="Close topic drawer">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Account & Goals Modal -->
+  <div id="settings-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card modal-compact" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="settings-title" class="modal-title">Account &amp; Learning Goals</h2>
+          <p class="card-desc">Update your academic details and personal target score.</p>
+        </div>
+        <button id="settings-close-btn" class="icon-btn" aria-label="Close settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form id="form-settings" class="stacked-form">
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="set-name" class="field-label">Full Name</label>
+            <input id="set-name" type="text" class="input" required />
+          </div>
+          <div class="form-field">
+            <label for="set-dept" class="field-label">Branch</label>
+            <select id="set-dept" class="input">
+              <option value="CSE">CSE</option><option value="IT">IT</option>
+              <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
+              <option value="EEE">EEE</option><option value="MECH">MECH</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-3">
+          <div class="form-field">
+            <label for="set-sem" class="field-label">Semester</label>
+            <select id="set-sem" class="input">
+              <option value="1">Sem 1</option><option value="2">Sem 2</option>
+              <option value="3">Sem 3</option><option value="4">Sem 4</option>
+              <option value="5">Sem 5</option><option value="6">Sem 6</option>
+              <option value="7">Sem 7</option><option value="8">Sem 8</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="set-target" class="field-label">Target %</label>
+            <input id="set-target" type="number" min="40" max="100" class="input" />
+          </div>
+          <div class="form-field">
+            <label for="set-att" class="field-label">Attendance %</label>
+            <input id="set-att" type="number" min="0" max="100" class="input" />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="settings-cancel-btn" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Goals</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
