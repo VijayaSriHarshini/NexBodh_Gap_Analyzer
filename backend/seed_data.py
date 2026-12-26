@@ -262,24 +262,21 @@ def seed_database(force: bool = False) -> bool:
         if not seed_demo:
             return True
 
-        # Deterministic random generator so baseline ML metrics & demo account are clean
+        # Deterministic random generator so baseline ML training records are reproducible
         rng = random.Random(42)
         base_date = date.today() - timedelta(days=98)
-        demo_pw_hash = hash_password("demo1234")
         internal_pw_hash = hash_password("internal-ml-seed-locked")
 
         quiz_rows = []
         for roll_no, name, email, dept, sem, attendance, target, profile in STUDENTS_SPEC:
-            is_demo = 1 if email == "demo@edvanta.app" else 0
-            pw_hash = demo_pw_hash if is_demo else internal_pw_hash
             cur = conn.execute(
                 """
                 INSERT INTO students (
                     roll_no, name, email, password_hash, department, semester,
                     attendance_pct, target_score, timeout_minutes, is_demo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, 0)
                 """,
-                (roll_no, name, email, pw_hash, dept, sem, attendance, target, is_demo),
+                (roll_no, name, email, internal_pw_hash, dept, sem, attendance, target),
             )
             student_id = int(cur.lastrowid)
 

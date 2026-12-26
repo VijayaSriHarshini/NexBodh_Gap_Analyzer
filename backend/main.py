@@ -272,25 +272,6 @@ def login_student(payload: LoginRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/auth/demo")
-def login_demo_account() -> Dict[str, Any]:
-    """Open an isolated session on the single sample demo student account."""
-    with db_session() as conn:
-        row = conn.execute("SELECT * FROM students WHERE is_demo = 1 ORDER BY id LIMIT 1").fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="Demo account is disabled on this server. Create a free account instead.")
-
-    student = dict(row)
-    session_bundle = create_session(student["id"])
-    report = ml_engine.analyze_student(student["id"])
-    return {
-        "token": session_bundle["token"],
-        "student": sanitize_student(student),
-        "session": {k: v for k, v in session_bundle.items() if k != "token"},
-        "report": report,
-    }
-
-
 @app.get("/api/auth/me")
 def get_me(auth: Dict[str, Any] = Depends(require_auth_no_touch)) -> Dict[str, Any]:
     """Return active student and remaining timeout without resetting inactivity clock."""

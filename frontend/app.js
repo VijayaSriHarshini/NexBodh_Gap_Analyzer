@@ -228,7 +228,7 @@
     if (!s) return;
     $("#top-avatar").textContent = initials(s.name);
     $("#top-student-name").textContent = s.name;
-    $("#acct-name").textContent = s.name + (s.is_demo ? " (Demo)" : "");
+    $("#acct-name").textContent = s.name;
     $("#acct-email").textContent = s.email || s.roll_no;
   }
 
@@ -326,7 +326,6 @@
     $("#auth-tab-register").addEventListener("click", () => switchAuthTab("register"));
     $("#form-login").addEventListener("submit", handleLogin);
     $("#form-register").addEventListener("submit", handleRegister);
-    $("#btn-try-demo").addEventListener("click", handleDemoLogin);
 
     $("#brand-home-link").addEventListener("click", (e) => {
       e.preventDefault();
@@ -478,26 +477,6 @@
     } finally {
       btn.disabled = false;
       btn.textContent = "Sign In to My Workspace";
-    }
-  }
-
-  async function handleDemoLogin() {
-    const errBox = $("#login-error");
-    const btn = $("#btn-try-demo");
-    errBox.classList.add("hidden");
-    btn.disabled = true;
-    btn.textContent = "Loading demo…";
-    try {
-      const res = await fetch("/api/auth/demo", { method: "POST" });
-      const data = await parseResponseJson(res);
-      if (!res.ok) throw new Error(data.detail || "Demo unavailable.");
-      finishAuth(data, "Signed into the interactive Edvanta demo workspace!");
-    } catch (err) {
-      errBox.textContent = err.message;
-      errBox.classList.remove("hidden");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Try Interactive Demo Account →";
     }
   }
 
