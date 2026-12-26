@@ -32,6 +32,7 @@ from .auth import (
 from .database import db_session, init_db
 from .ml_engine import ml_engine
 from .question_generator import generate_practice_quiz
+from . import firestore_sync
 from .seed_data import seed_database
 from .syllabus_fetcher import list_known_portals, lookup_syllabus_from_web
 from .syllabus_parser import parse_syllabus_pdf, parse_syllabus_text
@@ -44,6 +45,7 @@ MAX_SYLLABUS_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
 async def lifespan(_app: FastAPI):
     init_db()
     seed_database(force=False)
+    firestore_sync.hydrate_all_from_firestore()
     cleanup_expired_sessions()
     ml_engine.train()
     yield
@@ -203,8 +205,9 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "service": "Nexbodh",
-        "version": "3.1.0",
+        "version": "3.2.0",
         "session_timeout_minutes": SESSION_TIMEOUT_MINUTES,
+        "persistent_storage": firestore_sync.get_status(),
         "model_trained_at": bundle.trained_at,
     }
 
@@ -350,6 +353,9 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     initials = "".join(part[0].upper() for part in clean_name.split()[:2] if part) or "ST"
     roll_no = f"NXB{initials}{random.randint(1000, 9999)}"
 
+    # Check Firestore before creating to avoid duplicate emails across cold restarts
+    firestore_sync.hydrate_user_by_email(clean_email)
+
     try:
         with db_session() as conn:
             while conn.execute("SELECT 1 FROM students WHERE roll_no = ?", (roll_no,)).fetchone():
@@ -382,6 +388,7 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="An account with this email already exists. Try signing in.")
 
+    firestore_sync.sync_student(student_id)
     session_bundle = create_session(student_id)
     report = ml_engine.analyze_student(student_id)
     return {
@@ -400,6 +407,13 @@ def login_student(payload: LoginRequest) -> Dict[str, Any]:
             "SELECT * FROM students WHERE LOWER(email) = LOWER(?) OR UPPER(roll_no) = UPPER(?)",
             (identifier, identifier),
         ).fetchone()
+    if not row and "@" in identifier:
+        if firestore_sync.hydrate_user_by_email(identifier):
+            with db_session() as conn:
+                row = conn.execute(
+                    "SELECT * FROM students WHERE LOWER(email) = LOWER(?)",
+                    (identifier,),
+                ).fetchone()
     if not row or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
@@ -460,6 +474,7 @@ def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depen
         params.append(sid)
         with db_session() as conn:
             conn.execute(f"UPDATE students SET {', '.join(updates)} WHERE id = ?", params)
+        firestore_sync.sync_student(sid)
 
     report = ml_engine.analyze_student(sid)
     return {"student": report["student"], "session": auth["session"], "report": report}
@@ -479,13 +494,16 @@ def delete_my_account(
     """Permanently delete the signed-in student account and all private syllabus/score data."""
     sid = auth["student"]["id"]
     with db_session() as conn:
-        row = conn.execute("SELECT id, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
+        row = conn.execute("SELECT id, email, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Account not found.")
         if not verify_password(payload.password, row["password_hash"]):
             raise HTTPException(status_code=401, detail="Incorrect password. Account was not deleted.")
+        email_to_delete = row["email"]
         # ON DELETE CASCADE removes private syllabi, subjects, topics, scores, sessions, and plans
         conn.execute("DELETE FROM students WHERE id = ?", (sid,))
+    firestore_sync.delete_session(auth["token"])
+    firestore_sync.delete_student_by_email(email_to_delete)
     ml_engine.train()
     return {"deleted": True}
 
@@ -675,6 +693,7 @@ def confirm_my_syllabus(
                 (old_syl_id, sid),
             )
 
+    firestore_sync.sync_student(sid)
     report = ml_engine.analyze_student(sid)
     curriculum = _fetch_curriculum_for_syllabus(new_syl_id)
     report["session"] = auth["session"]
@@ -777,6 +796,7 @@ def update_my_resource_status(
                 """,
                 (sid, resource_id, payload.status),
             )
+    firestore_sync.sync_student(sid)
     return {"resource_id": resource_id, "status": payload.status}
 
 
@@ -797,6 +817,7 @@ def toggle_my_checklist(
             """,
             (sid, topic_id, 1 if payload.completed else 0),
         )
+    firestore_sync.sync_student(sid)
     return {"topic_id": topic_id, "completed": payload.completed}
 
 
@@ -824,6 +845,7 @@ def self_rate_my_topic(
                 score, pct, float(auth["student"]["attendance_pct"]), date.today().isoformat(),
             ),
         )
+    firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
     report["session"] = auth["session"]
@@ -895,6 +917,7 @@ def create_my_score(payload: ScoreCreate, auth: Dict[str, Any] = Depends(require
         )
         score_id = int(cur.lastrowid)
 
+    firestore_sync.sync_student(sid)
     ml_engine.train()
     return {"id": score_id, "percentage": pct, "session": auth["session"]}
 
@@ -906,6 +929,7 @@ def delete_my_score(score_id: int, auth: Dict[str, Any] = Depends(require_auth))
         cur = conn.execute("DELETE FROM quiz_scores WHERE id = ? AND student_id = ?", (score_id, sid))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Score record not found in your profile.")
+    firestore_sync.sync_student(sid)
     ml_engine.train()
     return {"deleted": True, "score_id": score_id}
 
@@ -1006,6 +1030,8 @@ async def upload_my_scores_csv(file: UploadFile = File(...), auth: Dict[str, Any
             except Exception as exc:
                 errors.append(f"Row {row_idx}: {exc}")
 
+    if inserted > 0:
+        firestore_sync.sync_student(student_id)
     ml_engine.train()
     return {"inserted_scores": inserted, "errors": errors[:10], "error_count": len(errors)}
 
@@ -1121,6 +1147,7 @@ def submit_practice_quiz(payload: PracticeSubmit, auth: Dict[str, Any] = Depends
             ),
         )
 
+    firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
     report["session"] = auth["session"]
@@ -1217,6 +1244,7 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
             )
 
     correct_count = sum(1 for a in payload.answers if a.correct)
+    firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
     report["session"] = auth["session"]

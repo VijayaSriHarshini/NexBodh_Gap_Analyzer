@@ -70,6 +70,10 @@ def create_session(student_id: int) -> Dict[str, Any]:
             """,
             (token, student_id, now, now, SESSION_TIMEOUT_SECONDS, expires_at),
         )
+        st_row = conn.execute("SELECT email FROM students WHERE id = ?", (student_id,)).fetchone()
+    if st_row:
+        from . import firestore_sync
+        firestore_sync.save_session(token, st_row["email"], now, now, SESSION_TIMEOUT_SECONDS, expires_at)
 
     return {
         "token": token,
@@ -87,6 +91,8 @@ def revoke_session(token: str) -> None:
         return
     with db_session() as conn:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+    from . import firestore_sync
+    firestore_sync.delete_session(token)
 
 
 def extract_bearer_token(authorization: Optional[str]) -> str:
@@ -101,9 +107,7 @@ def extract_bearer_token(authorization: Optional[str]) -> str:
 def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
     """Verify token is active and not timed out; optionally extend inactivity expiry."""
     now = time.time()
-    with db_session() as conn:
-        row = conn.execute(
-            """
+    query_sql = """
             SELECT s.token, s.student_id, s.created_at, s.last_activity_at,
                    s.timeout_seconds, s.expires_at,
                    st.id, st.roll_no, st.name, st.email, st.department, st.year_of_study,
@@ -113,15 +117,23 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
             FROM sessions s
             JOIN students st ON s.student_id = st.id
             WHERE s.token = ?
-            """,
-            (token,),
-        ).fetchone()
+            """
+    with db_session() as conn:
+        row = conn.execute(query_sql, (token,)).fetchone()
+    if not row:
+        from . import firestore_sync
+        if firestore_sync.restore_session_if_valid(token):
+            with db_session() as conn:
+                row = conn.execute(query_sql, (token,)).fetchone()
 
-        if not row:
-            raise HTTPException(status_code=401, detail="Your session has ended. Please sign in again.")
+    if not row:
+        raise HTTPException(status_code=401, detail="Your session has ended. Please sign in again.")
 
+    with db_session() as conn:
         if now >= float(row["expires_at"]):
             conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            from . import firestore_sync
+            firestore_sync.delete_session(token)
             raise HTTPException(
                 status_code=401,
                 detail="You were automatically logged out after 2 minutes of inactivity.",
