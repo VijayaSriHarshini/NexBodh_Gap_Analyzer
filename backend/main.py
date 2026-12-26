@@ -33,8 +33,11 @@ from .database import db_session, init_db
 from .ml_engine import ml_engine
 from .question_generator import generate_practice_quiz
 from .seed_data import seed_database
+from .syllabus_fetcher import list_known_portals, lookup_syllabus_from_web
+from .syllabus_parser import parse_syllabus_pdf, parse_syllabus_text
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+MAX_SYLLABUS_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 @asynccontextmanager
@@ -74,7 +77,10 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=4, max_length=120)
     password: str = Field(..., min_length=6, max_length=128)
     department: str = Field(default="CSE", min_length=2, max_length=20)
-    semester: int = Field(default=5, ge=1, le=8)
+    year_of_study: int = Field(default=2, ge=1, le=4)
+    semester: int = Field(default=4, ge=1, le=8)
+    college_name: str = Field(default="", max_length=160)
+    regulation: str = Field(default="", max_length=40)
     target_score: float = Field(default=82.0, ge=40.0, le=100.0)
     attendance_pct: float = Field(default=82.0, ge=0.0, le=100.0)
 
@@ -87,9 +93,60 @@ class LoginRequest(BaseModel):
 class SettingsUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=100)
     department: Optional[str] = Field(default=None, min_length=2, max_length=20)
+    year_of_study: Optional[int] = Field(default=None, ge=1, le=4)
     semester: Optional[int] = Field(default=None, ge=1, le=8)
+    college_name: Optional[str] = Field(default=None, max_length=160)
+    regulation: Optional[str] = Field(default=None, max_length=40)
     target_score: Optional[float] = Field(default=None, ge=40.0, le=100.0)
     attendance_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class SyllabusTopicDraft(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    difficulty_level: int = Field(default=2, ge=1, le=3)
+    prerequisites: str = Field(default="", max_length=200)
+    key_concepts: str = Field(default="", max_length=240)
+
+
+class SyllabusSubjectDraft(BaseModel):
+    code: str = Field(..., min_length=2, max_length=20)
+    short_name: Optional[str] = Field(default=None, max_length=16)
+    name: str = Field(..., min_length=2, max_length=120)
+    credits: int = Field(default=4, ge=1, le=10)
+    topics: List[SyllabusTopicDraft] = Field(default_factory=list)
+
+
+class SyllabusLookupRequest(BaseModel):
+    college_name: str = Field(..., min_length=2, max_length=160)
+    department: str = Field(default="CSE", min_length=2, max_length=24)
+    year_of_study: int = Field(..., ge=1, le=4)
+    semester: int = Field(..., ge=1, le=8)
+    regulation: str = Field(default="", max_length=40)
+    syllabus_url: str = Field(default="", max_length=500)
+
+
+class SyllabusTextRequest(BaseModel):
+    text: str = Field(..., min_length=20, max_length=120000)
+    default_subject_name: str = Field(default="Custom Syllabus", max_length=100)
+
+
+class SyllabusConfirmRequest(BaseModel):
+    confirmed: bool = Field(..., description="Student explicitly confirmed college details & syllabus")
+    college_name: str = Field(default="", max_length=160)
+    university_name: str = Field(default="", max_length=160)
+    regulation: str = Field(default="", max_length=40)
+    department: str = Field(default="CSE", min_length=2, max_length=24)
+    year_of_study: int = Field(default=2, ge=1, le=4)
+    semester: int = Field(default=4, ge=1, le=8)
+    source_type: str = Field(default="pdf_upload", pattern="^(default|pdf_upload|college_website|manual)$")
+    source_url: str = Field(default="", max_length=500)
+    source_filename: str = Field(default="", max_length=200)
+    use_default: bool = False
+    subjects: List[SyllabusSubjectDraft] = Field(default_factory=list)
 
 
 class TopicSelfRate(BaseModel):
@@ -152,17 +209,98 @@ def health() -> Dict[str, Any]:
     }
 
 
-@app.get("/api/curriculum")
-def get_curriculum() -> Dict[str, Any]:
+def _fetch_curriculum_for_syllabus(syllabus_id: Optional[int]) -> Dict[str, Any]:
     with db_session() as conn:
-        subjects = [dict(r) for r in conn.execute("SELECT * FROM subjects ORDER BY code").fetchall()]
-        topics = [dict(r) for r in conn.execute("SELECT * FROM topics ORDER BY subject_id, difficulty_level, id").fetchall()]
+        if syllabus_id is not None:
+            subjects = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM subjects WHERE syllabus_id = ? ORDER BY code",
+                    (syllabus_id,),
+                ).fetchall()
+            ]
+            topics = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT t.* FROM topics t
+                    JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id = ?
+                    ORDER BY t.subject_id, t.difficulty_level, t.id
+                    """,
+                    (syllabus_id,),
+                ).fetchall()
+            ]
+            syl_row = conn.execute("SELECT * FROM syllabi WHERE id = ?", (syllabus_id,)).fetchone()
+            meta = dict(syl_row) if syl_row else None
+        else:
+            subjects = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM subjects WHERE syllabus_id IS NULL ORDER BY code"
+                ).fetchall()
+            ]
+            topics = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT t.* FROM topics t
+                    JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id IS NULL
+                    ORDER BY t.subject_id, t.difficulty_level, t.id
+                    """
+                ).fetchall()
+            ]
+            meta = None
+
     by_subj: Dict[int, List[Dict[str, Any]]] = {s["id"]: [] for s in subjects}
     for t in topics:
         by_subj.setdefault(t["subject_id"], []).append(t)
     for s in subjects:
         s["topics"] = by_subj.get(s["id"], [])
-    return {"subjects": subjects, "topics": topics}
+    return {"subjects": subjects, "topics": topics, "syllabus": meta}
+
+
+def _assert_topic_allowed(conn: sqlite3.Connection, topic_id: int, student_syllabus_id: Optional[int]) -> sqlite3.Row:
+    if student_syllabus_id is not None:
+        row = conn.execute(
+            """
+            SELECT t.id, t.name, t.subject_id, s.code, s.short_name, s.name AS subject_name
+            FROM topics t JOIN subjects s ON t.subject_id = s.id
+            WHERE t.id = ? AND s.syllabus_id = ?
+            """,
+            (topic_id, student_syllabus_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            """
+            SELECT t.id, t.name, t.subject_id, s.code, s.short_name, s.name AS subject_name
+            FROM topics t JOIN subjects s ON t.subject_id = s.id
+            WHERE t.id = ? AND s.syllabus_id IS NULL
+            """,
+            (topic_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Topic not found in your private syllabus.")
+    return row
+
+
+@app.get("/api/universities")
+def get_universities() -> Dict[str, Any]:
+    """Return curated list of official Indian university syllabus portals."""
+    return {"universities": list_known_portals()}
+
+
+@app.get("/api/curriculum")
+def get_curriculum() -> Dict[str, Any]:
+    """Public default core CS template (never leaks private user-uploaded syllabi)."""
+    return _fetch_curriculum_for_syllabus(None)
+
+
+@app.get("/api/me/curriculum")
+def get_my_curriculum(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    """Return strictly the signed-in student's private syllabus subjects & topics."""
+    return _fetch_curriculum_for_syllabus(auth["student"].get("syllabus_id"))
 
 
 @app.get("/api/ml/metrics")
@@ -219,9 +357,10 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
             cur = conn.execute(
                 """
                 INSERT INTO students (
-                    roll_no, name, email, password_hash, department, semester,
+                    roll_no, name, email, password_hash, department, year_of_study, semester,
+                    college_name, regulation, syllabus_id, syllabus_confirmed,
                     attendance_pct, target_score, timeout_minutes, is_demo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, 0)
                 """,
                 (
                     roll_no,
@@ -229,7 +368,10 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
                     clean_email,
                     pw_hash,
                     payload.department.strip().upper(),
+                    payload.year_of_study,
                     payload.semester,
+                    payload.college_name.strip(),
+                    payload.regulation.strip().upper(),
                     round(payload.attendance_pct, 1),
                     round(payload.target_score, 1),
                     SESSION_TIMEOUT_MINUTES,
@@ -295,9 +437,18 @@ def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depen
     if payload.department is not None:
         updates.append("department = ?")
         params.append(payload.department.strip().upper())
+    if payload.year_of_study is not None:
+        updates.append("year_of_study = ?")
+        params.append(payload.year_of_study)
     if payload.semester is not None:
         updates.append("semester = ?")
         params.append(payload.semester)
+    if payload.college_name is not None:
+        updates.append("college_name = ?")
+        params.append(payload.college_name.strip())
+    if payload.regulation is not None:
+        updates.append("regulation = ?")
+        params.append(payload.regulation.strip().upper())
     if payload.target_score is not None:
         updates.append("target_score = ?")
         params.append(round(payload.target_score, 1))
@@ -318,6 +469,221 @@ def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depen
 def logout_student(auth: Dict[str, Any] = Depends(require_auth_no_touch)) -> Dict[str, Any]:
     revoke_session(auth["token"])
     return {"logged_out": True}
+
+
+@app.delete("/api/auth/account")
+def delete_my_account(
+    payload: DeleteAccountRequest,
+    auth: Dict[str, Any] = Depends(require_auth_no_touch),
+) -> Dict[str, Any]:
+    """Permanently delete the signed-in student account and all private syllabus/score data."""
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        row = conn.execute("SELECT id, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if not verify_password(payload.password, row["password_hash"]):
+            raise HTTPException(status_code=401, detail="Incorrect password. Account was not deleted.")
+        # ON DELETE CASCADE removes private syllabi, subjects, topics, scores, sessions, and plans
+        conn.execute("DELETE FROM students WHERE id = ?", (sid,))
+    ml_engine.train()
+    return {"deleted": True}
+
+
+# ---------------------------------------------------------------------
+# Private Per-Student Syllabus Onboarding Endpoints (/api/me/syllabus/*)
+# ---------------------------------------------------------------------
+
+@app.post("/api/me/syllabus/parse-pdf")
+async def parse_my_syllabus_pdf(
+    file: UploadFile = File(...),
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Parse an uploaded syllabus PDF strictly in memory for the signed-in student (never shared)."""
+    filename = file.filename or "syllabus.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Please upload a valid .pdf syllabus file.")
+    pdf_bytes = await file.read()
+    if not pdf_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+    if len(pdf_bytes) > MAX_SYLLABUS_PDF_BYTES:
+        raise HTTPException(status_code=400, detail="Syllabus PDF must be 10 MB or smaller.")
+
+    try:
+        parsed = parse_syllabus_pdf(pdf_bytes, filename=filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read this PDF: {exc}") from exc
+
+    parsed["source_type"] = "pdf_upload"
+    parsed["source_filename"] = filename
+    parsed["source_url"] = ""
+    parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
+    parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
+    parsed["department"] = auth["student"].get("department", "CSE")
+    parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
+    parsed["semester"] = auth["student"].get("semester", 4)
+    parsed["private"] = True
+    return parsed
+
+
+@app.post("/api/me/syllabus/parse-text")
+def parse_my_syllabus_text(
+    payload: SyllabusTextRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Parse pasted syllabus text privately into an editable draft."""
+    parsed = parse_syllabus_text(payload.text, default_subject_name=payload.default_subject_name)
+    parsed["source_type"] = "manual"
+    parsed["source_filename"] = ""
+    parsed["source_url"] = ""
+    parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
+    parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
+    parsed["department"] = auth["student"].get("department", "CSE")
+    parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
+    parsed["semester"] = auth["student"].get("semester", 4)
+    parsed["private"] = True
+    return parsed
+
+
+@app.post("/api/me/syllabus/lookup")
+def lookup_my_college_syllabus(
+    payload: SyllabusLookupRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Look up official college/university syllabus portal and safely try retrieving subjects."""
+    res = lookup_syllabus_from_web(
+        college_name=payload.college_name,
+        department=payload.department,
+        year_of_study=payload.year_of_study,
+        semester=payload.semester,
+        regulation=payload.regulation,
+        syllabus_url=payload.syllabus_url,
+    )
+    res["source_type"] = "college_website"
+    res["private"] = True
+    return res
+
+
+@app.post("/api/me/syllabus/confirm")
+def confirm_my_syllabus(
+    payload: SyllabusConfirmRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Persist student-confirmed college details & private syllabus (isolated per user)."""
+    if not payload.confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Please confirm that your college details and syllabus are accurate before proceeding.",
+        )
+
+    sid = auth["student"]["id"]
+    clean_college = payload.college_name.strip()
+    clean_univ = payload.university_name.strip()
+    clean_reg = payload.regulation.strip().upper()
+    clean_dept = payload.department.strip().upper()
+
+    if not payload.use_default and not payload.subjects:
+        raise HTTPException(
+            status_code=400,
+            detail="Please add at least one subject to your syllabus, or choose the default Core CS template.",
+        )
+
+    with db_session() as conn:
+        # Remove student's previous private syllabus if replacing it (clean replacement)
+        old_syl = conn.execute("SELECT syllabus_id FROM students WHERE id = ?", (sid,)).fetchone()
+        old_syl_id = old_syl["syllabus_id"] if old_syl else None
+
+        new_syl_id: Optional[int] = None
+        if not payload.use_default:
+            cur = conn.execute(
+                """
+                INSERT INTO syllabi (
+                    owner_student_id, college_name, university_name, regulation,
+                    department, year_of_study, semester, source_type, source_url,
+                    source_filename, confirmed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                """,
+                (
+                    sid, clean_college, clean_univ, clean_reg, clean_dept,
+                    payload.year_of_study, payload.semester, payload.source_type,
+                    payload.source_url.strip(), payload.source_filename.strip(),
+                ),
+            )
+            new_syl_id = int(cur.lastrowid)
+
+            used_codes = set()
+            for idx, subj in enumerate(payload.subjects[:16], start=1):
+                raw_code = "".join(ch for ch in subj.code.upper() if ch.isalnum()) or f"SUB{idx:02d}"
+                code = raw_code
+                suffix = 1
+                while code in used_codes:
+                    suffix += 1
+                    code = f"{raw_code[:12]}{suffix}"
+                used_codes.add(code)
+
+                s_name = subj.name.strip()
+                s_short = (subj.short_name or "").strip().upper()[:12]
+                if not s_short:
+                    words = [w for w in s_name.replace("&", " ").split() if len(w) > 2]
+                    s_short = ("".join(w[0].upper() for w in words[:4]) if len(words) >= 2 else s_name[:6].upper()) or code[:6]
+
+                s_cur = conn.execute(
+                    """
+                    INSERT INTO subjects (syllabus_id, code, short_name, name, department, credits, description)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (new_syl_id, code, s_short, s_name, clean_dept, subj.credits, f"{clean_college} {clean_reg}".strip()),
+                )
+                subj_id = int(s_cur.lastrowid)
+
+                topics_in = subj.topics[:20] if subj.topics else [
+                    SyllabusTopicDraft(name=f"{s_name[:50]} Fundamentals", difficulty_level=1, key_concepts=s_name),
+                ]
+                seen_t = set()
+                for t in topics_in:
+                    t_name = t.name.strip()
+                    if not t_name or t_name.lower() in seen_t:
+                        continue
+                    seen_t.add(t_name.lower())
+                    conn.execute(
+                        """
+                        INSERT INTO topics (subject_id, name, difficulty_level, prerequisites, key_concepts)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            subj_id, t_name[:95], t.difficulty_level,
+                            t.prerequisites.strip(), (t.key_concepts or t_name).strip(),
+                        ),
+                    )
+
+        conn.execute(
+            """
+            UPDATE students
+            SET college_name = ?, regulation = ?, department = ?,
+                year_of_study = ?, semester = ?, syllabus_id = ?, syllabus_confirmed = 1
+            WHERE id = ?
+            """,
+            (clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester, new_syl_id, sid),
+        )
+
+        # Clean up replaced private syllabus owned strictly by this student
+        if old_syl_id is not None and old_syl_id != new_syl_id:
+            conn.execute(
+                "DELETE FROM syllabi WHERE id = ? AND owner_student_id = ?",
+                (old_syl_id, sid),
+            )
+
+    report = ml_engine.analyze_student(sid)
+    curriculum = _fetch_curriculum_for_syllabus(new_syl_id)
+    report["session"] = auth["session"]
+    return {
+        "student": report["student"],
+        "curriculum": curriculum,
+        "report": report,
+        "session": auth["session"],
+    }
 
 
 # ---------------------------------------------------------------------
@@ -422,6 +788,7 @@ def toggle_my_checklist(
 ) -> Dict[str, Any]:
     sid = auth["student"]["id"]
     with db_session() as conn:
+        _assert_topic_allowed(conn, topic_id, auth["student"].get("syllabus_id"))
         conn.execute(
             """
             INSERT INTO study_plan_checks (student_id, topic_id, completed, updated_at)
@@ -443,12 +810,7 @@ def self_rate_my_topic(
     pct = round(max(0.0, min(100.0, payload.mastery_pct)), 1)
     score = round((pct / 100.0) * 20.0, 1)
     with db_session() as conn:
-        t = conn.execute(
-            "SELECT t.id, t.name, t.subject_id, s.code FROM topics t JOIN subjects s ON t.subject_id = s.id WHERE t.id = ?",
-            (topic_id,),
-        ).fetchone()
-        if not t:
-            raise HTTPException(status_code=404, detail="Topic not found")
+        t = _assert_topic_allowed(conn, topic_id, auth["student"].get("syllabus_id"))
         conn.execute(
             """
             INSERT INTO quiz_scores (
@@ -514,8 +876,8 @@ def create_my_score(payload: ScoreCreate, auth: Dict[str, Any] = Depends(require
     pct = round((payload.score / payload.max_score) * 100.0, 1)
 
     with db_session() as conn:
-        topic = conn.execute("SELECT id, subject_id FROM topics WHERE id = ?", (payload.topic_id,)).fetchone()
-        if not topic or topic["subject_id"] != payload.subject_id:
+        topic = _assert_topic_allowed(conn, payload.topic_id, auth["student"].get("syllabus_id"))
+        if topic["subject_id"] != payload.subject_id:
             raise HTTPException(status_code=400, detail="Topic does not belong to selected subject.")
         att = payload.attendance_at_quiz if payload.attendance_at_quiz is not None else float(auth["student"]["attendance_pct"])
         cur = conn.execute(
@@ -570,9 +932,20 @@ async def upload_my_scores_csv(file: UploadFile = File(...), auth: Dict[str, Any
     errors: List[str] = []
 
     with db_session() as conn:
-        subjects = {r["code"].upper(): r for r in conn.execute("SELECT * FROM subjects").fetchall()}
-        subjects_by_short = {r["short_name"].upper(): r for r in conn.execute("SELECT * FROM subjects").fetchall()}
-        topics_all = conn.execute("SELECT * FROM topics").fetchall()
+        stu_syl_id = auth["student"].get("syllabus_id")
+        if stu_syl_id is not None:
+            subj_rows = conn.execute("SELECT * FROM subjects WHERE syllabus_id = ?", (stu_syl_id,)).fetchall()
+            topics_all = conn.execute(
+                "SELECT t.* FROM topics t JOIN subjects s ON t.subject_id = s.id WHERE s.syllabus_id = ?",
+                (stu_syl_id,),
+            ).fetchall()
+        else:
+            subj_rows = conn.execute("SELECT * FROM subjects WHERE syllabus_id IS NULL").fetchall()
+            topics_all = conn.execute(
+                "SELECT t.* FROM topics t JOIN subjects s ON t.subject_id = s.id WHERE s.syllabus_id IS NULL"
+            ).fetchall()
+        subjects = {r["code"].upper(): r for r in subj_rows}
+        subjects_by_short = {r["short_name"].upper(): r for r in subj_rows}
         topic_map = {(r["subject_id"], r["name"].lower()): r["id"] for r in topics_all}
 
         for row_idx, row in enumerate(reader, start=2):
@@ -656,26 +1029,43 @@ def get_practice_quiz(
         chosen_gap = next((g for g in report["all_topic_gaps"] if g["topic_id"] == topic_id), None)
         if chosen_gap is None:
             with db_session() as conn:
-                t_row = conn.execute(
-                    """
-                    SELECT t.id AS topic_id, t.name AS topic_name, s.id AS subject_id,
-                           s.short_name AS subject_short, s.name AS subject_name
-                    FROM topics t JOIN subjects s ON t.subject_id = s.id WHERE t.id = ?
-                    """,
-                    (topic_id,),
-                ).fetchone()
-                if not t_row:
-                    raise HTTPException(status_code=404, detail="Topic not found")
-                chosen_gap = {**dict(t_row), "mastery_score": None}
+                t_row = _assert_topic_allowed(conn, topic_id, auth["student"].get("syllabus_id"))
+                chosen_gap = {
+                    "topic_id": t_row["id"],
+                    "topic_name": t_row["name"],
+                    "subject_id": t_row["subject_id"],
+                    "subject_short": t_row["short_name"],
+                    "subject_name": t_row["subject_name"],
+                    "mastery_score": None,
+                }
     elif report["weak_topics"]:
         chosen_gap = report["weak_topics"][0]
     elif report["all_topic_gaps"]:
         chosen_gap = report["all_topic_gaps"][0]
     else:
         with db_session() as conn:
-            t_row = conn.execute(
-                "SELECT t.id AS topic_id, t.name AS topic_name, s.id AS subject_id, s.short_name AS subject_short, s.name AS subject_name FROM topics t JOIN subjects s ON t.subject_id = s.id LIMIT 1"
-            ).fetchone()
+            stu_syl = auth["student"].get("syllabus_id")
+            if stu_syl is not None:
+                t_row = conn.execute(
+                    """
+                    SELECT t.id AS topic_id, t.name AS topic_name, s.id AS subject_id,
+                           s.short_name AS subject_short, s.name AS subject_name
+                    FROM topics t JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id = ? LIMIT 1
+                    """,
+                    (stu_syl,),
+                ).fetchone()
+            else:
+                t_row = conn.execute(
+                    """
+                    SELECT t.id AS topic_id, t.name AS topic_name, s.id AS subject_id,
+                           s.short_name AS subject_short, s.name AS subject_name
+                    FROM topics t JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id IS NULL LIMIT 1
+                    """
+                ).fetchone()
+            if not t_row:
+                raise HTTPException(status_code=404, detail="No topics found in your syllabus yet.")
             chosen_gap = {**dict(t_row), "mastery_score": None}
 
     quiz = generate_practice_quiz(
@@ -699,12 +1089,7 @@ def submit_practice_quiz(payload: PracticeSubmit, auth: Dict[str, Any] = Depends
     pct = round((payload.correct_answers / payload.total_questions) * 100.0, 1)
 
     with db_session() as conn:
-        t = conn.execute(
-            "SELECT t.id, t.name, t.subject_id, s.code FROM topics t JOIN subjects s ON t.subject_id = s.id WHERE t.id = ?",
-            (payload.topic_id,),
-        ).fetchone()
-        if not t:
-            raise HTTPException(status_code=404, detail="Topic not found")
+        t = _assert_topic_allowed(conn, payload.topic_id, auth["student"].get("syllabus_id"))
 
         time_mins = round(max(1.0, payload.time_spent_secs / 60.0), 1)
         title = f"{t['code']} Adaptive Practice: {t['name'].split('&')[0].strip()}"
@@ -744,9 +1129,31 @@ def submit_practice_quiz(payload: PracticeSubmit, auth: Dict[str, Any] = Depends
 
 @app.get("/api/practice/diagnostic")
 def generate_diagnostic_quiz(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    stu_syl = auth["student"].get("syllabus_id")
     with db_session() as conn:
-        subjects = [dict(r) for r in conn.execute("SELECT * FROM subjects ORDER BY code").fetchall()]
-        topics = [dict(r) for r in conn.execute("SELECT * FROM topics ORDER BY subject_id, difficulty_level, id").fetchall()]
+        if stu_syl is not None:
+            subjects = [dict(r) for r in conn.execute("SELECT * FROM subjects WHERE syllabus_id = ? ORDER BY code", (stu_syl,)).fetchall()]
+            topics = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT t.* FROM topics t JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id = ? ORDER BY t.subject_id, t.difficulty_level, t.id
+                    """,
+                    (stu_syl,),
+                ).fetchall()
+            ]
+        else:
+            subjects = [dict(r) for r in conn.execute("SELECT * FROM subjects WHERE syllabus_id IS NULL ORDER BY code").fetchall()]
+            topics = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT t.* FROM topics t JOIN subjects s ON t.subject_id = s.id
+                    WHERE s.syllabus_id IS NULL ORDER BY t.subject_id, t.difficulty_level, t.id
+                    """
+                ).fetchall()
+            ]
 
     by_subj: Dict[int, List[Dict[str, Any]]] = {}
     for t in topics:
@@ -754,7 +1161,7 @@ def generate_diagnostic_quiz(auth: Dict[str, Any] = Depends(require_auth)) -> Di
 
     questions = []
     rng = random.Random()
-    for idx, s in enumerate(subjects, start=1):
+    for idx, s in enumerate(subjects[:8], start=1):
         subj_topics = by_subj.get(s["id"], [])
         if not subj_topics:
             continue
@@ -774,6 +1181,7 @@ def generate_diagnostic_quiz(auth: Dict[str, Any] = Depends(require_auth)) -> Di
         primary["subject_short"] = s["short_name"]
         primary["topic_id"] = chosen["id"]
         primary["topic_name"] = chosen["name"]
+        primary["quiz_mode"] = qz.get("quiz_mode", "mcq")
         questions.append(primary)
 
     return {"mode": "diagnostic", "total_questions": len(questions), "questions": questions}
@@ -784,17 +1192,16 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
     if not payload.answers:
         raise HTTPException(status_code=400, detail="No diagnostic answers submitted.")
     sid = auth["student"]["id"]
+    stu_syl = auth["student"].get("syllabus_id")
     with db_session() as conn:
         today_str = date.today().isoformat()
-        subj_lookup = {r["id"]: r["code"] for r in conn.execute("SELECT id, code FROM subjects").fetchall()}
-        topic_lookup = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM topics").fetchall()}
-
         per_subj_mins = round(max(1.5, payload.time_spent_secs / 60.0 / len(payload.answers)), 1)
         for item in payload.answers:
+            t_row = _assert_topic_allowed(conn, item.topic_id, stu_syl)
             pct = 88.0 if item.correct else 38.0
             score = round((pct / 100.0) * 20.0, 1)
-            code = subj_lookup.get(item.subject_id, "SUBJ")
-            tname = topic_lookup.get(item.topic_id, "Core Topic").split("&")[0].strip()
+            code = t_row["code"]
+            tname = t_row["name"].split("&")[0].strip()
             conn.execute(
                 """
                 INSERT INTO quiz_scores (
@@ -803,7 +1210,7 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
                 ) VALUES (?, ?, ?, ?, 'Diagnostic', ?, 20.0, ?, ?, ?, ?)
                 """,
                 (
-                    sid, item.subject_id, item.topic_id,
+                    sid, t_row["subject_id"], t_row["id"],
                     f"{code} Quick Diagnostic: {tname}",
                     score, pct, per_subj_mins, float(auth["student"]["attendance_pct"]), today_str,
                 ),
@@ -822,11 +1229,39 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
 
 
 # ---------------------------------------------------------------------
-# Static Frontend Serving
+# Static Frontend Serving, PWA Manifest/SW & Privacy Policy
 # ---------------------------------------------------------------------
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/manifest.json", include_in_schema=False)
+def serve_manifest():
+    f = FRONTEND_DIR / "manifest.json"
+    if f.exists():
+        return FileResponse(str(f), media_type="application/manifest+json")
+    return JSONResponse({"error": "manifest missing"}, status_code=404)
+
+
+@app.get("/sw.js", include_in_schema=False)
+def serve_sw():
+    f = FRONTEND_DIR / "sw.js"
+    if f.exists():
+        return FileResponse(
+            str(f),
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
+    return PlainTextResponse("", status_code=404)
+
+
+@app.get("/privacy")
+def serve_privacy():
+    f = FRONTEND_DIR / "privacy.html"
+    if f.exists():
+        return FileResponse(str(f))
+    return JSONResponse({"message": "Privacy policy coming soon."})
 
 
 @app.get("/favicon.ico", include_in_schema=False)

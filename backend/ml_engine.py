@@ -681,7 +681,12 @@ class LearnPulseML:
             limit=12,
         )
 
+        student.pop("password_hash", None)
         student["is_demo"] = bool(student.get("is_demo", 0))
+        student["syllabus_confirmed"] = bool(student.get("syllabus_confirmed", 0))
+        student["year_of_study"] = int(student.get("year_of_study") or 2)
+        student["college_name"] = student.get("college_name") or ""
+        student["regulation"] = student.get("regulation") or ""
 
         return {
             "student": student,
@@ -837,6 +842,101 @@ class LearnPulseML:
         ranked.sort(key=lambda x: x["_sort"])
         for item in ranked:
             item.pop("_sort", None)
+
+        # For custom private syllabi, synthesize targeted free study links matching student's exact topics
+        with db_session() as conn:
+            st_row = conn.execute(
+                "SELECT syllabus_id, college_name, regulation FROM students WHERE id = ?",
+                (student_id,),
+            ).fetchone()
+            custom_syllabus_id = st_row["syllabus_id"] if st_row else None
+            custom_topics = []
+            if custom_syllabus_id is not None:
+                custom_topics = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT t.id AS topic_id, t.name AS topic_name, t.difficulty_level,
+                               s.id AS subject_id, s.code AS subject_code,
+                               s.short_name AS subject_short, s.name AS subject_name
+                        FROM topics t JOIN subjects s ON t.subject_id = s.id
+                        WHERE s.syllabus_id = ?
+                        ORDER BY s.code, t.id
+                        LIMIT 18
+                        """,
+                        (custom_syllabus_id,),
+                    ).fetchall()
+                ]
+
+        if custom_syllabus_id is not None and custom_topics:
+            from urllib.parse import quote_plus
+            dynamic_cards = []
+            target_topics = topic_gaps[:8] if has_gaps else custom_topics[:8]
+            for g in target_topics:
+                q_str = quote_plus(f"{g['topic_name']} {g['subject_name']} lecture")
+                diff = g.get("recommended_difficulty") or ("Foundational" if g.get("difficulty_level", 1) == 1 else "Intermediate")
+                reason = (
+                    f"Targets {g['topic_name']} ({g['mastery_score']}% mastery, {g['status']})"
+                    if has_gaps and g.get("mastery_score") is not None
+                    else f"From your private syllabus ({g['subject_code']})"
+                )
+                dynamic_cards.append(
+                    {
+                        "id": -(int(g["topic_id"]) * 10 + 1),
+                        "subject_id": g["subject_id"],
+                        "subject_code": g["subject_code"],
+                        "subject_short": g["subject_short"],
+                        "subject_name": g["subject_name"],
+                        "topic_id": g["topic_id"],
+                        "topic_name": g["topic_name"],
+                        "title": f"{g['topic_name']} — Video Lectures",
+                        "provider": "YouTube / NPTEL Search",
+                        "resource_type": "Video",
+                        "difficulty": diff,
+                        "duration_mins": 30,
+                        "url": f"https://www.youtube.com/results?search_query={q_str}",
+                        "summary": f"Curated search for free lectures covering {g['topic_name']} in {g['subject_name']}.",
+                        "tags": f"{g['subject_short']}, {g['topic_name']}",
+                        "match_score": round(min(98.0, g.get("urgency_score", 0.0)), 0) if has_gaps else None,
+                        "tfidf_similarity": 1.0,
+                        "urgency_score": g.get("urgency_score", 0.0),
+                        "topic_mastery": g.get("mastery_score"),
+                        "gap_status": g.get("status", "Your Syllabus"),
+                        "reason": reason,
+                        "progress_status": None,
+                        "is_external_search": True,
+                    }
+                )
+                dynamic_cards.append(
+                    {
+                        "id": -(int(g["topic_id"]) * 10 + 2),
+                        "subject_id": g["subject_id"],
+                        "subject_code": g["subject_code"],
+                        "subject_short": g["subject_short"],
+                        "subject_name": g["subject_name"],
+                        "topic_id": g["topic_id"],
+                        "topic_name": g["topic_name"],
+                        "title": f"{g['topic_name']} — Notes & Examples",
+                        "provider": "NPTEL / Web Guide",
+                        "resource_type": "Article",
+                        "difficulty": diff,
+                        "duration_mins": 20,
+                        "url": f"https://www.google.com/search?q={quote_plus(g['topic_name'] + ' ' + g['subject_name'] + ' notes solved examples')}",
+                        "summary": f"Quick reference notes and solved problems for {g['topic_name']}.",
+                        "tags": f"{g['subject_short']}, notes",
+                        "match_score": round(min(95.0, g.get("urgency_score", 0.0)), 0) if has_gaps else None,
+                        "tfidf_similarity": 0.9,
+                        "urgency_score": g.get("urgency_score", 0.0),
+                        "topic_mastery": g.get("mastery_score"),
+                        "gap_status": g.get("status", "Your Syllabus"),
+                        "reason": reason,
+                        "progress_status": None,
+                        "is_external_search": True,
+                    }
+                )
+            combined = dynamic_cards
+            return combined[:limit] if limit > 0 else combined
+
         return ranked[:limit] if limit > 0 else ranked
 
     @staticmethod

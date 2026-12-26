@@ -38,6 +38,23 @@ def db_session() -> Iterator[sqlite3.Connection]:
 
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS syllabi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_student_id INTEGER,
+    college_name TEXT NOT NULL DEFAULT '',
+    university_name TEXT NOT NULL DEFAULT '',
+    regulation TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL DEFAULT 'CSE',
+    year_of_study INTEGER NOT NULL DEFAULT 2,
+    semester INTEGER NOT NULL DEFAULT 4,
+    source_type TEXT NOT NULL DEFAULT 'default',
+    source_url TEXT NOT NULL DEFAULT '',
+    source_filename TEXT NOT NULL DEFAULT '',
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (owner_student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS students (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     roll_no TEXT UNIQUE NOT NULL,
@@ -45,7 +62,12 @@ CREATE TABLE IF NOT EXISTS students (
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL DEFAULT '',
     department TEXT NOT NULL,
+    year_of_study INTEGER NOT NULL DEFAULT 2,
     semester INTEGER NOT NULL CHECK(semester BETWEEN 1 AND 8),
+    college_name TEXT NOT NULL DEFAULT '',
+    regulation TEXT NOT NULL DEFAULT '',
+    syllabus_id INTEGER,
+    syllabus_confirmed INTEGER NOT NULL DEFAULT 0,
     attendance_pct REAL NOT NULL DEFAULT 80.0,
     target_score REAL NOT NULL DEFAULT 80.0,
     timeout_minutes INTEGER NOT NULL DEFAULT 2,
@@ -65,12 +87,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT UNIQUE NOT NULL,
+    syllabus_id INTEGER,
+    code TEXT NOT NULL,
     short_name TEXT NOT NULL,
     name TEXT NOT NULL,
     department TEXT NOT NULL,
     credits INTEGER NOT NULL DEFAULT 4,
-    description TEXT NOT NULL DEFAULT ''
+    description TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (syllabus_id) REFERENCES syllabi(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS topics (
@@ -164,20 +188,79 @@ CREATE INDEX IF NOT EXISTS idx_quiz_date ON quiz_scores(taken_date);
 CREATE INDEX IF NOT EXISTS idx_resources_topic ON resources(topic_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_student ON sessions(student_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_syllabi_owner ON syllabi(owner_student_id);
 """
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """Safely migrate older Nexbodh databases missing new auth/timeout columns."""
+    """Safely migrate older Nexbodh databases to support private college syllabi."""
     existing = {r["name"] for r in conn.execute("PRAGMA table_info(students)").fetchall()}
     migrations = [
         ("password_hash", "ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),
-        ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 15"),
+        ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 2"),
         ("is_demo", "ALTER TABLE students ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"),
+        ("year_of_study", "ALTER TABLE students ADD COLUMN year_of_study INTEGER NOT NULL DEFAULT 2"),
+        ("college_name", "ALTER TABLE students ADD COLUMN college_name TEXT NOT NULL DEFAULT ''"),
+        ("regulation", "ALTER TABLE students ADD COLUMN regulation TEXT NOT NULL DEFAULT ''"),
+        ("syllabus_id", "ALTER TABLE students ADD COLUMN syllabus_id INTEGER"),
+        ("syllabus_confirmed", "ALTER TABLE students ADD COLUMN syllabus_confirmed INTEGER NOT NULL DEFAULT 0"),
     ]
     for col, sql in migrations:
         if col not in existing:
             conn.execute(sql)
+
+    # Migrate subjects table if missing syllabus_id or still has global UNIQUE(code)
+    subj_info = conn.execute("PRAGMA table_info(subjects)").fetchall()
+    subj_cols = {r["name"] for r in subj_info}
+    table_sql_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='subjects'"
+    ).fetchone()
+    table_sql = (table_sql_row["sql"] or "") if table_sql_row else ""
+    needs_rebuild = ("syllabus_id" not in subj_cols) or ("code TEXT UNIQUE" in table_sql.upper().replace("  ", " "))
+
+    if needs_rebuild:
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE subjects_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    syllabus_id INTEGER,
+                    code TEXT NOT NULL,
+                    short_name TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    department TEXT NOT NULL,
+                    credits INTEGER NOT NULL DEFAULT 4,
+                    description TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY (syllabus_id) REFERENCES syllabi(id) ON DELETE CASCADE
+                )
+                """
+            )
+            if "syllabus_id" in subj_cols:
+                conn.execute(
+                    """
+                    INSERT INTO subjects_new (id, syllabus_id, code, short_name, name, department, credits, description)
+                    SELECT id, syllabus_id, code, short_name, name, department, credits, description FROM subjects
+                    """
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO subjects_new (id, syllabus_id, code, short_name, name, department, credits, description)
+                    SELECT id, NULL, code, short_name, name, department, credits, description FROM subjects
+                    """
+                )
+            conn.execute("DROP TABLE subjects")
+            conn.execute("ALTER TABLE subjects_new RENAME TO subjects")
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_syllabus_code
+        ON subjects (COALESCE(syllabus_id, 0), code)
+        """
+    )
 
 
 def init_db() -> None:

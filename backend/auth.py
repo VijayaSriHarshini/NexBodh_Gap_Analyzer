@@ -23,6 +23,8 @@ def sanitize_student(row: Dict[str, Any]) -> Dict[str, Any]:
     out = {k: v for k, v in row.items() if k != "password_hash"}
     if "is_demo" in out:
         out["is_demo"] = bool(out["is_demo"])
+    if "syllabus_confirmed" in out:
+        out["syllabus_confirmed"] = bool(out["syllabus_confirmed"])
     out["timeout_minutes"] = SESSION_TIMEOUT_MINUTES
     return out
 
@@ -104,8 +106,10 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
             """
             SELECT s.token, s.student_id, s.created_at, s.last_activity_at,
                    s.timeout_seconds, s.expires_at,
-                   st.id, st.roll_no, st.name, st.email, st.department, st.semester,
-                   st.attendance_pct, st.target_score, st.is_demo, st.created_at AS student_created_at
+                   st.id, st.roll_no, st.name, st.email, st.department, st.year_of_study,
+                   st.semester, st.college_name, st.regulation, st.syllabus_id,
+                   st.syllabus_confirmed, st.attendance_pct, st.target_score,
+                   st.is_demo, st.created_at AS student_created_at
             FROM sessions s
             JOIN students st ON s.student_id = st.id
             WHERE s.token = ?
@@ -139,7 +143,12 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
         "name": row["name"],
         "email": row["email"],
         "department": row["department"],
-        "semester": row["semester"],
+        "year_of_study": int(row["year_of_study"] or 2),
+        "semester": int(row["semester"]),
+        "college_name": row["college_name"] or "",
+        "regulation": row["regulation"] or "",
+        "syllabus_id": row["syllabus_id"],
+        "syllabus_confirmed": bool(row["syllabus_confirmed"]),
         "attendance_pct": row["attendance_pct"],
         "target_score": row["target_score"],
         "timeout_minutes": SESSION_TIMEOUT_MINUTES,

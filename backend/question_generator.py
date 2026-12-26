@@ -468,8 +468,31 @@ def generate_practice_quiz(
 
     questions: List[Question] = []
 
+    def _find_matched_topic_key(name: str) -> Optional[str]:
+        low = (name or "").lower()
+        if name in STATIC_BANK or name in PARAMETRIC_BY_TOPIC:
+            return name
+        all_keys = list(dict.fromkeys(list(PARAMETRIC_BY_TOPIC.keys()) + list(STATIC_BANK.keys())))
+        for key in all_keys:
+            if key.lower() in low or low in key.lower():
+                if len(low) >= 4:
+                    return key
+        # Token overlap match for unit titles like "Unit 2: Deadlocks and Synchronization"
+        words = {w for w in low.replace(":", " ").replace("&", " ").replace(",", " ").split() if len(w) >= 4}
+        best_key = None
+        best_hits = 0
+        for key in all_keys:
+            kwords = {w for w in key.lower().replace(":", " ").replace("&", " ").split() if len(w) >= 4}
+            hits = len(words & kwords)
+            if hits > best_hits:
+                best_hits = hits
+                best_key = key
+        return best_key if best_hits >= 1 else None
+
+    matched_key = _find_matched_topic_key(topic_name)
+
     # 1. Include fresh parametric numerical problems when available for this topic
-    param_funcs = PARAMETRIC_BY_TOPIC.get(topic_name, [])
+    param_funcs = PARAMETRIC_BY_TOPIC.get(matched_key, []) if matched_key else []
     for fn in param_funcs:
         if len(questions) < count:
             q = fn(rng)
@@ -478,7 +501,7 @@ def generate_practice_quiz(
             questions.append(q)
 
     # 2. Add curated conceptual questions prioritizing target difficulty
-    static_items = list(STATIC_BANK.get(topic_name, []))
+    static_items = list(STATIC_BANK.get(matched_key, [])) if matched_key else []
     diff_order = {
         "Foundational": ["Foundational", "Intermediate", "Advanced"],
         "Intermediate": ["Intermediate", "Foundational", "Advanced"],
@@ -491,7 +514,7 @@ def generate_practice_quiz(
             break
         questions.append(_make_q(prompt, list(opts), c_idx, diff, hint, exp, rng, topic_name, subject_short))
 
-    # 3. If user requested more questions than this single topic has, add a fresh parametric variant or related sibling
+    # 3. Extra parametric variant when available
     attempts = 0
     while len(questions) < count and param_funcs and attempts < 6:
         attempts += 1
@@ -501,9 +524,57 @@ def generate_practice_quiz(
             q["subject_short"] = subject_short
             questions.append(q)
 
-    if len(questions) < count:
-        # Pull complementary engineering questions from adjacent topics preferring target difficulty
-        other_topics = [t for t in STATIC_BANK.keys() if t != topic_name]
+    # 4. If custom syllabus topic has NO built-in MCQ bank match, generate honest self-check items
+    quiz_mode = "mcq"
+    if not questions:
+        quiz_mode = "self_check"
+        prompts = [
+            (
+                "Foundational",
+                f"[Self-Check] Can you clearly define the core concepts of \"{topic_name}\" in your own words without checking notes?",
+                [
+                    "Yes — I can explain definitions and purpose clearly",
+                    "Not yet — I still need to revise the basics",
+                    "I mix up key terms or definitions",
+                    "I haven't studied this topic yet",
+                ],
+                0,
+                f"Try summarizing \"{topic_name}\" in 3 bullet points from memory.",
+                f"If you chose anything other than 'Yes', start with Foundational notes and lecture summaries on {topic_name}.",
+            ),
+            (
+                "Intermediate",
+                f"[Self-Check] Can you solve a standard university exam problem on \"{topic_name}\" independently?",
+                [
+                    "Yes — I can solve standard problems step by step",
+                    "Partially — I get stuck midway without hints",
+                    "I only understand solved examples",
+                    "No — I need guided practice first",
+                ],
+                0,
+                f"Pick one past-paper question on \"{topic_name}\" and attempt it closed-book.",
+                f"Working through 2–3 solved examples then attempting one unseen question closes this gap fastest.",
+            ),
+            (
+                "Advanced",
+                f"[Self-Check] Can you compare edge cases, formulas, or applications of \"{topic_name}\" with related units in {subject_short}?",
+                [
+                    "Yes — I know when and why to apply it",
+                    "Not sure about exceptions or edge cases",
+                    "I struggle connecting it to other units",
+                    "Haven't practiced application problems yet",
+                ],
+                0,
+                f"Draw a quick 1-page mind map linking \"{topic_name}\" to neighboring topics in {subject_short}.",
+                f"Use the Study Plan tab for free NPTEL, YouTube, and MIT OCW resources targeted to {topic_name}.",
+            ),
+        ]
+        for diff, pr, opts, c_idx, hint, exp in prompts[: min(count, len(prompts))]:
+            questions.append(_make_q(pr, list(opts), c_idx, diff, hint, exp, rng, topic_name, subject_short))
+    elif len(questions) < count and matched_key is None:
+        pass
+    elif len(questions) < count and (topic_name in STATIC_BANK or topic_name in PARAMETRIC_BY_TOPIC):
+        other_topics = [t for t in STATIC_BANK.keys() if t != matched_key]
         rng.shuffle(other_topics)
         for ot in other_topics:
             if len(questions) >= count:
@@ -515,7 +586,6 @@ def generate_practice_quiz(
             diff, prompt, opts, c_idx, hint, exp = candidates[0]
             questions.append(_make_q(prompt, list(opts), c_idx, diff, hint, exp, rng, ot, "Review"))
 
-    # Keep the chosen topic first and gently progress difficulty
     questions.sort(
         key=lambda q: (
             0 if q["subject_short"] != "Review" else 1,
@@ -531,6 +601,8 @@ def generate_practice_quiz(
         "requested_mode": difficulty,
         "adaptive_difficulty": target_diff,
         "mastery_baseline": mastery_score,
+        "quiz_mode": quiz_mode,
         "total_questions": len(questions),
         "questions": questions,
     }
+

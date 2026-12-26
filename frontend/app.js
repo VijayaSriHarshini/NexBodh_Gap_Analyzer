@@ -23,6 +23,9 @@
     quizIdx: 0,
     quizAnswers: [],
     quizStartedAt: null,
+    universities: [],
+    syllabusDraft: null,
+    deferredInstallPrompt: null,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -201,6 +204,7 @@
 
   function showAuthScreen(bannerMessage = "") {
     $("#app-workspace").classList.add("hidden");
+    $("#syllabus-screen").classList.add("hidden");
     $("#settings-backdrop").classList.add("hidden");
     $("#account-dropdown").classList.add("hidden");
     clearWorkspaceDOM();
@@ -216,8 +220,32 @@
     }
   }
 
+  function showSyllabusScreen(allowBackToWorkspace = false) {
+    $("#auth-screen").classList.add("hidden");
+    $("#app-workspace").classList.add("hidden");
+    $("#settings-backdrop").classList.add("hidden");
+    $("#account-dropdown").classList.add("hidden");
+    $("#syllabus-screen").classList.remove("hidden");
+    $("#syl-choice-stage").classList.remove("hidden");
+    $("#syl-confirm-stage").classList.add("hidden");
+    $("#syl-back-workspace-btn").classList.toggle("hidden", !allowBackToWorkspace);
+
+    const s = state.student || {};
+    $("#syl-web-college").value = s.college_name || "";
+    $("#syl-web-reg").value = s.regulation || "";
+    if (s.department) $("#syl-web-dept").value = s.department;
+    $("#syl-web-year").value = String(s.year_of_study || 2);
+    $("#syl-web-sem").value = String(s.semester || 4);
+    $("#syl-web-status").classList.add("hidden");
+    $("#syl-web-links").classList.add("hidden");
+    $("#syl-pdf-status").classList.add("hidden");
+    startSessionTicker();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function showWorkspace() {
     $("#auth-screen").classList.add("hidden");
+    $("#syllabus-screen").classList.add("hidden");
     $("#app-workspace").classList.remove("hidden");
     renderAccountChrome();
     startSessionTicker();
@@ -229,7 +257,9 @@
     $("#top-avatar").textContent = initials(s.name);
     $("#top-student-name").textContent = s.name;
     $("#acct-name").textContent = s.name;
-    $("#acct-email").textContent = s.email || s.roll_no;
+    const subParts = [s.email || s.roll_no];
+    if (s.college_name) subParts.push(`${s.college_name}${s.regulation ? ` (${s.regulation})` : ""}`);
+    $("#acct-email").textContent = subParts.join(" · ");
   }
 
   async function performLogout(bannerMessage = "") {
@@ -239,6 +269,7 @@
     state.student = null;
     state.report = null;
     state.session = null;
+    state.syllabusDraft = null;
     state.expiresAtMs = 0;
     localStorage.removeItem(TOKEN_KEY);
 
@@ -282,30 +313,82 @@
     }
   }
 
-  async function bootstrap() {
-    bindEvents();
-    $("#score-date").value = new Date().toISOString().slice(0, 10);
-
+  async function loadMyCurriculum() {
     try {
-      state.curriculum = await api("/api/curriculum");
+      state.curriculum = state.token ? await api("/api/me/curriculum") : await api("/api/curriculum");
       populateCurriculumSelects();
     } catch (err) {
-      toast(`Failed to load curriculum: ${err.message}`, true);
+      toast(`Failed to load syllabus: ${err.message}`, true);
     }
+  }
+
+  async function loadUniversities() {
+    try {
+      const res = await fetch("/api/universities");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.universities = data.universities || [];
+      const dl = $("#university-datalist");
+      if (dl) {
+        dl.innerHTML = state.universities
+          .map((u) => `<option value="${esc(u.name)}">${esc(u.short)} — ${esc(u.state)}</option>`)
+          .join("");
+      }
+    } catch (_) {}
+  }
+
+  function initPWA() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      const btn = $("#pwa-install-btn");
+      if (btn) btn.classList.remove("hidden");
+    });
+    const installBtn = $("#pwa-install-btn");
+    if (installBtn) {
+      installBtn.addEventListener("click", async () => {
+        if (!state.deferredInstallPrompt) return;
+        state.deferredInstallPrompt.prompt();
+        try {
+          await state.deferredInstallPrompt.userChoice;
+        } catch (_) {}
+        state.deferredInstallPrompt = null;
+        installBtn.classList.add("hidden");
+      });
+    }
+  }
+
+  async function bootstrap() {
+    bindEvents();
+    initPWA();
+    $("#score-date").value = new Date().toISOString().slice(0, 10);
+    loadUniversities();
 
     if (state.token) {
       try {
         const me = await api("/api/auth/me");
         state.student = me.student;
         syncSessionTimer(me.session);
+        await loadMyCurriculum();
         state.report = await api("/api/me/report");
         if (state.report.session) syncSessionTimer(state.report.session);
-        showWorkspace();
-        renderAllActiveViews();
+        if (!state.student.syllabus_confirmed) {
+          showSyllabusScreen(false);
+        } else {
+          showWorkspace();
+          renderAllActiveViews();
+        }
       } catch (_) {
         showAuthScreen("Your previous session expired due to inactivity. Please sign in again.");
       }
     } else {
+      try {
+        state.curriculum = await api("/api/curriculum");
+        populateCurriculumSelects();
+      } catch (_) {}
       showAuthScreen();
     }
 
@@ -327,6 +410,88 @@
     $("#form-login").addEventListener("submit", handleLogin);
     $("#form-register").addEventListener("submit", handleRegister);
 
+    // Private Syllabus Onboarding & Confirmation events
+    $("#syl-opt-pdf").addEventListener("click", () => switchSyllabusOption("pdf"));
+    $("#syl-opt-web").addEventListener("click", () => switchSyllabusOption("web"));
+    $("#syl-logout-btn").addEventListener("click", () => performLogout("You signed out safely."));
+    $("#syl-back-workspace-btn").addEventListener("click", () => showWorkspace());
+
+    const sylFi = $("#syl-pdf-input");
+    const sylDz = $("#syl-pdf-dropzone");
+    $("#syl-pdf-browse-btn").addEventListener("click", () => sylFi.click());
+    sylFi.addEventListener("change", () => sylFi.files?.[0] && handleSyllabusPdfUpload(sylFi.files[0]));
+    sylDz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      sylDz.classList.add("dragover");
+    });
+    sylDz.addEventListener("dragleave", () => sylDz.classList.remove("dragover"));
+    sylDz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      sylDz.classList.remove("dragover");
+      if (e.dataTransfer?.files?.[0]) handleSyllabusPdfUpload(e.dataTransfer.files[0]);
+    });
+
+    $("#syl-toggle-paste-btn").addEventListener("click", () => $("#syl-paste-box").classList.toggle("hidden"));
+    $("#syl-parse-text-btn").addEventListener("click", handleSyllabusTextParse);
+    $("#syl-manual-start-btn").addEventListener("click", () => {
+      openSyllabusConfirm({
+        source_type: "manual",
+        source_filename: "",
+        source_url: "",
+        college_name: state.student?.college_name || "",
+        university_name: "",
+        regulation: state.student?.regulation || "",
+        department: state.student?.department || "CSE",
+        year_of_study: state.student?.year_of_study || 2,
+        semester: state.student?.semester || 4,
+        subjects: [
+          { code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Introduction", difficulty_level: 1 }] },
+        ],
+        summary_note: "Manual private syllabus entry — visible only in your account.",
+      });
+    });
+
+    $("#syl-web-form").addEventListener("submit", handleSyllabusWebLookup);
+    $("#syl-web-review-btn").addEventListener("click", () => {
+      openSyllabusConfirm({
+        source_type: "college_website",
+        source_filename: "",
+        source_url: $("#syl-web-url").value.trim(),
+        college_name: $("#syl-web-college").value.trim(),
+        university_name: "",
+        regulation: $("#syl-web-reg").value.trim(),
+        department: $("#syl-web-dept").value,
+        year_of_study: Number($("#syl-web-year").value),
+        semester: Number($("#syl-web-sem").value),
+        subjects: (state.syllabusDraft?.subjects?.length ? state.syllabusDraft.subjects : [
+          { code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] },
+        ]),
+        summary_note: "Please confirm your college details and fill in or edit your subjects below.",
+      });
+    });
+
+    $("#syl-use-default-btn").addEventListener("click", () => confirmUseDefaultSyllabus());
+    $("#cfm-skip-default-btn").addEventListener("click", () => confirmUseDefaultSyllabus());
+    $("#syl-edit-source-btn").addEventListener("click", () => {
+      $("#syl-confirm-stage").classList.add("hidden");
+      $("#syl-choice-stage").classList.remove("hidden");
+    });
+    $("#cfm-add-subject-btn").addEventListener("click", () => {
+      if (!state.syllabusDraft) return;
+      syncDraftSubjectsFromDOM();
+      const idx = state.syllabusDraft.subjects.length + 1;
+      state.syllabusDraft.subjects.push({
+        code: `SUB${100 + idx}`,
+        name: "",
+        credits: 4,
+        topics: [{ name: "Unit 1: Fundamentals", difficulty_level: 1 }],
+      });
+      renderDraftSubjectsList();
+      updateConfirmButtonState();
+    });
+    $("#cfm-agree-checkbox").addEventListener("change", updateConfirmButtonState);
+    $("#cfm-submit-btn").addEventListener("click", handleConfirmSyllabus);
+
     $("#brand-home-link").addEventListener("click", (e) => {
       e.preventDefault();
       switchView("analyzer");
@@ -346,13 +511,26 @@
     $("#dd-settings-btn").addEventListener("click", openSettingsModal);
     $("#hero-settings-btn").addEventListener("click", openSettingsModal);
 
-    // Settings modal
+    // Settings modal & delete account
     $("#settings-close-btn").addEventListener("click", () => $("#settings-backdrop").classList.add("hidden"));
     $("#settings-cancel-btn").addEventListener("click", () => $("#settings-backdrop").classList.add("hidden"));
     $("#settings-backdrop").addEventListener("click", (e) => {
       if (e.target === $("#settings-backdrop")) $("#settings-backdrop").classList.add("hidden");
     });
     $("#form-settings").addEventListener("submit", handleSaveSettings);
+    $("#set-change-syllabus-btn").addEventListener("click", () => {
+      $("#settings-backdrop").classList.add("hidden");
+      showSyllabusScreen(true);
+    });
+    $("#btn-show-delete-account").addEventListener("click", () => {
+      $("#form-delete-account").classList.toggle("hidden");
+      $("#delete-acct-error").classList.add("hidden");
+    });
+    $("#btn-cancel-delete-account").addEventListener("click", () => {
+      $("#form-delete-account").classList.add("hidden");
+      $("#delete-acct-password").value = "";
+    });
+    $("#form-delete-account").addEventListener("submit", handleDeleteAccount);
 
     // Empty-state onboarding actions
     ["#empty-start-diag-btn", "#card-start-diag-btn", "#btn-unlock-diag", "#btn-plan-start-diag", "#hero-diagnostic-btn"].forEach((sel) => {
@@ -428,7 +606,7 @@
     });
   }
 
-  function finishAuth(data, welcomeToast) {
+  async function finishAuth(data, welcomeToast) {
     clearWorkspaceDOM();
     state.token = data.token;
     state.student = data.student;
@@ -436,10 +614,16 @@
     state.lastHeartbeatMs = Date.now();
     localStorage.setItem(TOKEN_KEY, data.token);
     syncSessionTimer(data.session);
-    showWorkspace();
-    switchView("analyzer");
-    renderAllActiveViews();
-    toast(welcomeToast);
+    await loadMyCurriculum();
+    if (!state.student.syllabus_confirmed) {
+      showSyllabusScreen(false);
+      toast("Account created! Now set up and confirm your private syllabus.");
+    } else {
+      showWorkspace();
+      switchView("analyzer");
+      renderAllActiveViews();
+      toast(welcomeToast);
+    }
   }
 
   async function parseResponseJson(res) {
@@ -470,7 +654,7 @@
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not sign in.");
       $("#form-login").reset();
-      finishAuth(data, `Welcome back, ${data.student.name}!`);
+      await finishAuth(data, `Welcome back, ${data.student.name}!`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
@@ -495,7 +679,10 @@
           name: $("#reg-name").value.trim(),
           email: $("#reg-email").value.trim(),
           password: $("#reg-password").value,
+          college_name: $("#reg-college").value.trim(),
+          regulation: $("#reg-reg").value.trim(),
           department: $("#reg-dept").value,
+          year_of_study: Number($("#reg-year").value),
           semester: Number($("#reg-sem").value),
           target_score: Number($("#reg-target").value) || 82,
         }),
@@ -503,13 +690,376 @@
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not create account.");
       $("#form-register").reset();
-      finishAuth(data, `Welcome to Nexbodh, ${data.student.name}! Take the 6-Q diagnostic to begin.`);
+      await finishAuth(data, `Welcome to Nexbodh, ${data.student.name}!`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Create My Private Account →";
+      btn.textContent = "Continue to Syllabus Setup →";
+    }
+  }
+
+  // ---- Private Syllabus Onboarding & Confirmation Handlers ----
+
+  function switchSyllabusOption(mode) {
+    const isPdf = mode === "pdf";
+    $("#syl-opt-pdf").classList.toggle("active", isPdf);
+    $("#syl-opt-pdf").setAttribute("aria-selected", String(isPdf));
+    $("#syl-opt-web").classList.toggle("active", !isPdf);
+    $("#syl-opt-web").setAttribute("aria-selected", String(!isPdf));
+    $("#syl-panel-pdf").classList.toggle("hidden", !isPdf);
+    $("#syl-web-form").classList.toggle("hidden", isPdf);
+  }
+
+  function showSylStatus(elSel, msg, kind = "info") {
+    const box = $(elSel);
+    box.className = `syl-status-box${kind === "warn" ? " warn" : kind === "error" ? " error" : ""}`;
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
+
+  async function handleSyllabusPdfUpload(file) {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      showSylStatus("#syl-pdf-status", "Please choose a valid .pdf syllabus file.", "error");
+      return;
+    }
+    showSylStatus("#syl-pdf-status", `Privately parsing "${file.name}" in memory…`);
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const parsed = await api("/api/me/syllabus/parse-pdf", { method: "POST", body: fd });
+      if (parsed.warning) {
+        showSylStatus("#syl-pdf-status", parsed.warning, "warn");
+      } else {
+        showSylStatus("#syl-pdf-status", `Extracted ${parsed.total_subjects} subjects and ${parsed.total_topics} topics privately. Opening confirmation…`);
+      }
+      openSyllabusConfirm({
+        source_type: "pdf_upload",
+        source_filename: parsed.source_filename || file.name,
+        source_url: "",
+        college_name: parsed.college_name || state.student?.college_name || "",
+        university_name: "",
+        regulation: parsed.regulation || state.student?.regulation || "",
+        department: parsed.department || state.student?.department || "CSE",
+        year_of_study: parsed.year_of_study || state.student?.year_of_study || 2,
+        semester: parsed.semester || state.student?.semester || 4,
+        subjects: (parsed.subjects && parsed.subjects.length)
+          ? parsed.subjects
+          : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }],
+        summary_note: `Source: Private PDF (${file.name}) · ${parsed.page_count || 1} page(s) · Visible only to you.${parsed.warning ? " " + parsed.warning : ""}`,
+      });
+    } catch (err) {
+      showSylStatus("#syl-pdf-status", err.message, "error");
+    } finally {
+      $("#syl-pdf-input").value = "";
+    }
+  }
+
+  async function handleSyllabusTextParse() {
+    const raw = $("#syl-paste-text").value.trim();
+    if (raw.length < 20) {
+      showSylStatus("#syl-pdf-status", "Please paste at least a short syllabus excerpt (course code or UNIT lines).", "warn");
+      return;
+    }
+    try {
+      const parsed = await api("/api/me/syllabus/parse-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: raw, default_subject_name: "Course Syllabus" }),
+      });
+      openSyllabusConfirm({
+        source_type: "manual",
+        source_filename: "",
+        source_url: "",
+        college_name: parsed.college_name || state.student?.college_name || "",
+        university_name: "",
+        regulation: parsed.regulation || state.student?.regulation || "",
+        department: parsed.department || state.student?.department || "CSE",
+        year_of_study: parsed.year_of_study || state.student?.year_of_study || 2,
+        semester: parsed.semester || state.student?.semester || 4,
+        subjects: (parsed.subjects && parsed.subjects.length)
+          ? parsed.subjects
+          : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }],
+        summary_note: `Parsed privately from pasted text (${parsed.total_subjects} subjects found).`,
+      });
+    } catch (err) {
+      showSylStatus("#syl-pdf-status", err.message, "error");
+    }
+  }
+
+  async function handleSyllabusWebLookup(e, overrideUrl = "") {
+    if (e) e.preventDefault();
+    const college = $("#syl-web-college").value.trim();
+    if (!college) {
+      showSylStatus("#syl-web-status", "Please enter your college or university name.", "error");
+      return;
+    }
+    const btn = $("#syl-web-fetch-btn");
+    btn.disabled = true;
+    btn.textContent = "Searching official website…";
+    showSylStatus("#syl-web-status", `Looking up syllabus for ${college} (Year ${$("#syl-web-year").value}, Sem ${$("#syl-web-sem").value})…`);
+    $("#syl-web-links").classList.add("hidden");
+    try {
+      const res = await api("/api/me/syllabus/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          college_name: college,
+          department: $("#syl-web-dept").value,
+          year_of_study: Number($("#syl-web-year").value),
+          semester: Number($("#syl-web-sem").value),
+          regulation: $("#syl-web-reg").value.trim(),
+          syllabus_url: overrideUrl || $("#syl-web-url").value.trim(),
+        }),
+      });
+      state.syllabusDraft = res;
+      if (res.college_name) $("#syl-web-college").value = res.college_name;
+      if (res.regulation && !$("#syl-web-reg").value.trim()) $("#syl-web-reg").value = res.regulation;
+
+      const isSuccess = res.subjects && res.subjects.length > 0;
+      showSylStatus("#syl-web-status", res.message || "Lookup complete.", isSuccess ? "info" : "warn");
+
+      const linksBox = $("#syl-web-links");
+      const linkItems = [];
+      if (res.portal_url) {
+        linkItems.push(`
+          <div class="syl-link-row">
+            <div>
+              <strong>Official Syllabus Portal</strong>
+              <div class="muted-xs">${esc(res.portal_url)}</div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <a href="${esc(res.portal_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Portal ↗</a>
+            </div>
+          </div>
+        `);
+      }
+      (res.candidate_links || []).forEach((lnk) => {
+        linkItems.push(`
+          <div class="syl-link-row">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:600;font-size:13px;">${esc(lnk.label)}</div>
+              <div class="muted-xs" style="word-break:break-all;">${esc(lnk.url)}</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-primary btn-sm btn-try-cand-url" data-url="${esc(lnk.url)}">Parse Link</button>
+              <a href="${esc(lnk.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">Open ↗</a>
+            </div>
+          </div>
+        `);
+      });
+      if (linkItems.length) {
+        linksBox.innerHTML = linkItems.join("");
+        linksBox.classList.remove("hidden");
+        linksBox.querySelectorAll(".btn-try-cand-url").forEach((b) => {
+          b.addEventListener("click", () => handleSyllabusWebLookup(null, b.dataset.url));
+        });
+      }
+
+      if (isSuccess) {
+        openSyllabusConfirm({
+          source_type: "college_website",
+          source_filename: "",
+          source_url: res.source_url || "",
+          college_name: res.college_name || college,
+          university_name: res.university_name || "",
+          regulation: res.regulation || $("#syl-web-reg").value.trim(),
+          department: res.department || $("#syl-web-dept").value,
+          year_of_study: res.year_of_study || Number($("#syl-web-year").value),
+          semester: res.semester || Number($("#syl-web-sem").value),
+          subjects: res.subjects,
+          summary_note: `Source: Official Website (${res.source_url || res.portal_url}) · Please verify college details & subjects carefully.`,
+        });
+      }
+    } catch (err) {
+      showSylStatus("#syl-web-status", err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Look Up Syllabus from Website →";
+    }
+  }
+
+  function openSyllabusConfirm(draft) {
+    state.syllabusDraft = {
+      source_type: draft.source_type || "manual",
+      source_filename: draft.source_filename || "",
+      source_url: draft.source_url || "",
+      university_name: draft.university_name || "",
+      subjects: (draft.subjects || []).map((s) => ({
+        code: s.code || "",
+        name: s.name || "",
+        credits: Number(s.credits || 4),
+        topics: (s.topics || []).map((t) => ({
+          name: typeof t === "string" ? t : (t.name || ""),
+          difficulty_level: Number(t.difficulty_level || 2),
+          prerequisites: t.prerequisites || "",
+          key_concepts: t.key_concepts || (typeof t === "string" ? t : (t.name || "")),
+        })),
+      })),
+    };
+    $("#cfm-college").value = draft.college_name || "";
+    $("#cfm-reg").value = draft.regulation || "";
+    $("#cfm-dept").value = draft.department || "CSE";
+    $("#cfm-year").value = String(draft.year_of_study || 2);
+    $("#cfm-sem").value = String(draft.semester || 4);
+    $("#cfm-source-summary").textContent = draft.summary_note || "Private syllabus — visible only to your account.";
+    $("#cfm-agree-checkbox").checked = false;
+    $("#cfm-error").classList.add("hidden");
+
+    renderDraftSubjectsList();
+    updateConfirmButtonState();
+    $("#syl-choice-stage").classList.add("hidden");
+    $("#syl-confirm-stage").classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function syncDraftSubjectsFromDOM() {
+    if (!state.syllabusDraft) return;
+    const cards = $$("#cfm-subjects-list .cfm-subject-card");
+    if (!cards.length) return;
+    state.syllabusDraft.subjects = cards.map((card) => {
+      const code = card.querySelector(".cfm-code-input").value.trim() || "SUB";
+      const name = card.querySelector(".cfm-name-input").value.trim();
+      const topicsRaw = card.querySelector(".cfm-topics-input").value;
+      const topicNames = topicsRaw.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
+      const topics = topicNames.map((tn, i) => ({
+        name: tn.slice(0, 95),
+        difficulty_level: i < Math.ceil(topicNames.length / 3) ? 1 : (i < Math.ceil((2 * topicNames.length) / 3) ? 2 : 3),
+        prerequisites: "",
+        key_concepts: tn.slice(0, 120),
+      }));
+      return { code, name, credits: 4, topics };
+    });
+  }
+
+  function renderDraftSubjectsList() {
+    const list = $("#cfm-subjects-list");
+    const subjs = state.syllabusDraft?.subjects || [];
+    $("#cfm-subject-count").textContent = String(subjs.length);
+    if (!subjs.length) {
+      list.innerHTML = `<div class="muted-xs" style="padding:10px;text-align:center;">No subjects yet — click "+ Add Subject" above.</div>`;
+      return;
+    }
+    list.innerHTML = subjs.map((s, idx) => {
+      const topicStr = (s.topics || []).map((t) => t.name).filter(Boolean).join(", ");
+      return `
+        <div class="cfm-subject-card" data-idx="${idx}">
+          <div class="cfm-subject-top">
+            <input type="text" class="input cfm-code-input" value="${esc(s.code)}" placeholder="Code (e.g. CS401)" />
+            <input type="text" class="input cfm-name-input" value="${esc(s.name)}" placeholder="Subject name (e.g. Operating Systems)" />
+            <button type="button" class="btn btn-ghost btn-sm danger-text cfm-remove-subj" data-idx="${idx}" aria-label="Remove subject">Remove</button>
+          </div>
+          <input type="text" class="input cfm-topics-input" value="${esc(topicStr)}" placeholder="Topics / Units (comma-separated, e.g. Processes, CPU Scheduling, Deadlocks)" />
+        </div>
+      `;
+    }).join("");
+    list.querySelectorAll(".cfm-remove-subj").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncDraftSubjectsFromDOM();
+        state.syllabusDraft.subjects.splice(Number(btn.dataset.idx), 1);
+        renderDraftSubjectsList();
+        updateConfirmButtonState();
+      });
+    });
+  }
+
+  function updateConfirmButtonState() {
+    const agreed = $("#cfm-agree-checkbox").checked;
+    const count = state.syllabusDraft?.subjects?.length || 0;
+    $("#cfm-submit-btn").disabled = !(agreed && count > 0);
+  }
+
+  async function handleConfirmSyllabus() {
+    const errBox = $("#cfm-error");
+    errBox.classList.add("hidden");
+    syncDraftSubjectsFromDOM();
+    const college = $("#cfm-college").value.trim();
+    if (!college) {
+      errBox.textContent = "Please confirm your College / University name before proceeding.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+    const validSubjects = (state.syllabusDraft?.subjects || []).filter((s) => s.name && s.name.trim().length >= 2);
+    if (!validSubjects.length) {
+      errBox.textContent = "Please enter a name for at least one subject.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+    if (!$("#cfm-agree-checkbox").checked) {
+      errBox.textContent = "Please tick the confirmation box to confirm your college details and syllabus.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const btn = $("#cfm-submit-btn");
+    btn.disabled = true;
+    btn.textContent = "Saving private syllabus…";
+    try {
+      const data = await api("/api/me/syllabus/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmed: true,
+          use_default: false,
+          college_name: college,
+          university_name: state.syllabusDraft?.university_name || "",
+          regulation: $("#cfm-reg").value.trim(),
+          department: $("#cfm-dept").value.trim() || "CSE",
+          year_of_study: Number($("#cfm-year").value),
+          semester: Number($("#cfm-sem").value),
+          source_type: state.syllabusDraft?.source_type || "manual",
+          source_url: state.syllabusDraft?.source_url || "",
+          source_filename: state.syllabusDraft?.source_filename || "",
+          subjects: validSubjects,
+        }),
+      });
+      state.student = data.student;
+      state.curriculum = data.curriculum;
+      state.report = data.report;
+      if (data.session) syncSessionTimer(data.session);
+      populateCurriculumSelects();
+      showWorkspace();
+      switchView("analyzer");
+      renderAllActiveViews();
+      toast(`Confirmed private syllabus for ${college} (${validSubjects.length} subjects)!`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.textContent = "Confirm & Open My Private Workspace →";
+      updateConfirmButtonState();
+    }
+  }
+
+  async function confirmUseDefaultSyllabus() {
+    try {
+      const data = await api("/api/me/syllabus/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmed: true,
+          use_default: true,
+          college_name: state.student?.college_name || $("#syl-web-college").value.trim(),
+          regulation: state.student?.regulation || $("#syl-web-reg").value.trim(),
+          department: state.student?.department || "CSE",
+          year_of_study: state.student?.year_of_study || 2,
+          semester: state.student?.semester || 4,
+          source_type: "default",
+          subjects: [],
+        }),
+      });
+      state.student = data.student;
+      state.curriculum = data.curriculum;
+      state.report = data.report;
+      if (data.session) syncSessionTimer(data.session);
+      populateCurriculumSelects();
+      showWorkspace();
+      switchView("analyzer");
+      renderAllActiveViews();
+      toast("Ready! You can upload your private syllabus anytime in Account & Goals.");
+    } catch (err) {
+      toast(err.message, true);
     }
   }
 
@@ -518,9 +1068,19 @@
     if (!state.student) return;
     $("#set-name").value = state.student.name;
     $("#set-dept").value = state.student.department;
+    $("#set-college").value = state.student.college_name || "";
+    $("#set-reg").value = state.student.regulation || "";
+    $("#set-year").value = String(state.student.year_of_study || 2);
     $("#set-sem").value = String(state.student.semester);
     $("#set-target").value = state.student.target_score;
     $("#set-att").value = state.student.attendance_pct;
+    const syl = state.curriculum?.syllabus;
+    $("#set-syllabus-summary").textContent = syl
+      ? `${syl.college_name || "Custom College"} · Year ${syl.year_of_study} Sem ${syl.semester}${syl.regulation ? ` (${syl.regulation})` : ""} · ${syl.source_type === "pdf_upload" ? "Private PDF" : syl.source_type === "college_website" ? "College Website" : "Manual"}`
+      : "Default Core CS Curriculum";
+    $("#form-delete-account").classList.add("hidden");
+    $("#delete-acct-password").value = "";
+    $("#delete-acct-error").classList.add("hidden");
     $("#settings-backdrop").classList.remove("hidden");
   }
 
@@ -533,6 +1093,9 @@
         body: JSON.stringify({
           name: $("#set-name").value.trim(),
           department: $("#set-dept").value,
+          college_name: $("#set-college").value.trim(),
+          regulation: $("#set-reg").value.trim(),
+          year_of_study: Number($("#set-year").value),
           semester: Number($("#set-sem").value),
           target_score: Number($("#set-target").value) || 82,
           attendance_pct: Number($("#set-att").value) || 80,
@@ -547,6 +1110,37 @@
       toast("Account & goals updated!");
     } catch (err) {
       toast(err.message, true);
+    }
+  }
+
+  async function handleDeleteAccount(e) {
+    e.preventDefault();
+    const errBox = $("#delete-acct-error");
+    const pw = $("#delete-acct-password").value;
+    errBox.classList.add("hidden");
+    const btn = $("#btn-confirm-delete-account");
+    btn.disabled = true;
+    btn.textContent = "Deleting…";
+    try {
+      await api("/api/auth/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pw }),
+      });
+      stopSessionTicker();
+      state.token = "";
+      state.student = null;
+      state.report = null;
+      state.session = null;
+      state.syllabusDraft = null;
+      localStorage.removeItem(TOKEN_KEY);
+      showAuthScreen("Your account, private syllabus, and all scores were permanently deleted.");
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Permanently Delete";
     }
   }
 
@@ -1155,10 +1749,12 @@
             <p class="resource-summary">${esc(res.summary)}</p>
             <div class="resource-reason">${esc(res.reason)}</div>
             <div class="resource-actions">
-              <div style="display:flex;gap:6px;">
-                <button class="btn btn-sm ${saved ? "btn-primary" : "btn-secondary"} btn-res-stat" data-rid="${res.id}" data-stat="${saved ? "" : "bookmarked"}">${saved ? "Saved" : "Save"}</button>
-                <button class="btn btn-sm ${done ? "btn-primary" : "btn-ghost"} btn-res-stat" data-rid="${res.id}" data-stat="${done ? "" : "completed"}">${done ? "✓ Done" : "Done"}</button>
-              </div>
+              ${res.is_external_search
+                ? `<span class="muted-xs">Free external study search</span>`
+                : `<div style="display:flex;gap:6px;">
+                     <button class="btn btn-sm ${saved ? "btn-primary" : "btn-secondary"} btn-res-stat" data-rid="${res.id}" data-stat="${saved ? "" : "bookmarked"}">${saved ? "Saved" : "Save"}</button>
+                     <button class="btn btn-sm ${done ? "btn-primary" : "btn-ghost"} btn-res-stat" data-rid="${res.id}" data-stat="${done ? "" : "completed"}">${done ? "✓ Done" : "Done"}</button>
+                   </div>`}
               <a href="${esc(res.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">Open ↗</a>
             </div>
           </article>`;

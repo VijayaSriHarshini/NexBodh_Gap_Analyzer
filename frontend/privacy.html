@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Nexbodh</title>
+  <meta name="theme-color" content="#0D5C54" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .privacy-shell { max-width: 780px; margin: 40px auto; padding: 0 18px 60px; }
+    .privacy-card { background: #fff; border: 1px solid var(--border); border-radius: 18px; padding: 32px; box-shadow: var(--shadow-sm); }
+    .privacy-card h1 { font-family: var(--font-serif); font-size: 28px; margin: 0 0 8px; }
+    .privacy-card h2 { font-size: 17px; margin: 26px 0 8px; color: var(--ink); }
+    .privacy-card p, .privacy-card li { color: var(--ink-secondary); line-height: 1.65; font-size: 14.5px; }
+    .privacy-card ul { padding-left: 20px; margin: 6px 0; }
+    .privacy-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="privacy-shell">
+    <div class="privacy-top">
+      <a href="/" class="btn btn-secondary btn-sm">&larr; Back to Nexbodh</a>
+      <span class="muted-xs">Last updated: December 26, 2026</span>
+    </div>
+    <article class="privacy-card">
+      <h1>Privacy Policy for Nexbodh</h1>
+      <p>Nexbodh is a private student learning gap analyzer. Your academic records, quiz scores, and uploaded syllabus PDFs belong exclusively to you.</p>
+
+      <h2>1. Information We Collect</h2>
+      <ul>
+        <li><strong>Account details:</strong> Name, email address, hashed password (salted <code>scrypt</code> — plaintext passwords are never stored), branch, year, semester, optional college name, and regulation.</li>
+        <li><strong>Learning activity:</strong> Quiz scores, diagnostic results, adaptive practice logs, resource progress, and weekly study plan checklists that you add to your workspace.</li>
+        <li><strong>Private syllabus data:</strong> Structured subjects and topics extracted from a syllabus PDF you upload or a college syllabus link you confirm.</li>
+      </ul>
+
+      <h2>2. Private Syllabus PDF Handling</h2>
+      <ul>
+        <li>When you upload a syllabus PDF, it is processed <strong>strictly in memory</strong> to extract your subject and unit names for your own account.</li>
+        <li>Your uploaded PDF file and extracted custom syllabus are <strong>never shared with, visible to, or reused by any other student</strong>.</li>
+      </ul>
+
+      <h2>3. How We Use Your Data</h2>
+      <ul>
+        <li>Only to power your personal Gap Analyzer, topic mastery map, study recommendations, progress reports, and CSV/JSON exports.</li>
+        <li>We do <strong>not</strong> sell student data, display ads, or expose public student profile lists.</li>
+      </ul>
+
+      <h2>4. Session Security</h2>
+      <p>For safety on shared college devices, Nexbodh automatically ends inactive sessions on the server after a short period of inactivity and requires signing in again.</p>
+
+      <h2>5. Account &amp; Data Deletion</h2>
+      <p>You can permanently delete your account and all associated private data (private syllabus, subjects, topics, quiz scores, practice history, study plans, and active sessions) at any time from inside the app:</p>
+      <ul>
+        <li>Sign in &rarr; Open your profile menu (top right) &rarr; <strong>Account &amp; Goals</strong> &rarr; <strong>Delete My Account</strong> &rarr; enter your password to confirm.</li>
+      </ul>
+      <p>Deletion is immediate and permanent. You may also export your data as CSV or JSON before deleting your account.</p>
+
+      <h2>6. Children &amp; Students</h2>
+      <p>Nexbodh is intended for college and university engineering students managing their own self-study records.</p>
+    </article>
+  </div>
+</body>
+</html>
