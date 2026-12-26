@@ -1,6 +1,5 @@
-"""Shell-free entrypoint reading PORT and preparing writable SQLite DB for Cloud Run."""
+"""Shell-free entrypoint reading PORT and preparing portable SQLite for Cloud Run."""
 
-import ctypes
 import os
 import shutil
 import sys
@@ -13,13 +12,13 @@ if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-# Preload bundled libsqlite3 if present (Cloud Run minimal python313 image omits it)
-bundled_sqlite = VENDOR_DIR / "lib" / "libsqlite3.so.0"
-if bundled_sqlite.is_file():
-    try:
-        ctypes.CDLL(str(bundled_sqlite), mode=ctypes.RTLD_GLOBAL)
-    except OSError:
-        pass
+# Use manylinux pysqlite3-binary when vendored (Cloud Run minimal python313 omits libsqlite3.so.0)
+try:
+    import pysqlite3 as _pysqlite3  # type: ignore
+
+    sys.modules["sqlite3"] = _pysqlite3
+except ImportError:
+    pass
 
 # Ensure SQLite points to a writable location when running on read-only app mounts
 db_env = os.environ.get("EDVANTA_DB_PATH")
