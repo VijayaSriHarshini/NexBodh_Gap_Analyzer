@@ -181,6 +181,19 @@ CREATE TABLE IF NOT EXISTS practice_sessions (
     FOREIGN KEY (quiz_score_id) REFERENCES quiz_scores(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS college_catalog (
+    catalog_key TEXT PRIMARY KEY,
+    college_name TEXT NOT NULL,
+    affiliating_university TEXT NOT NULL DEFAULT '',
+    regulation TEXT NOT NULL DEFAULT '',
+    department TEXT NOT NULL DEFAULT 'CSE',
+    year_of_study INTEGER NOT NULL DEFAULT 2,
+    semester INTEGER NOT NULL DEFAULT 1,
+    source_filename TEXT NOT NULL DEFAULT '',
+    subjects_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_quiz_student ON quiz_scores(student_id);
 CREATE INDEX IF NOT EXISTS idx_quiz_subject ON quiz_scores(subject_id);
 CREATE INDEX IF NOT EXISTS idx_quiz_topic ON quiz_scores(topic_id);
@@ -189,6 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_resources_topic ON resources(topic_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_student ON sessions(student_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_syllabi_owner ON syllabi(owner_student_id);
+CREATE INDEX IF NOT EXISTS idx_college_catalog_name ON college_catalog(LOWER(college_name));
 """
 
 
@@ -259,6 +273,24 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_syllabus_code
         ON subjects (COALESCE(syllabus_id, 0), code)
+        """
+    )
+
+    # Convert legacy 1..8 semester numbers into (year 1..4, semester 1..2)
+    conn.execute(
+        """
+        UPDATE students
+        SET year_of_study = ((semester - 1) / 2) + 1,
+            semester = ((semester - 1) % 2) + 1
+        WHERE semester > 2
+        """
+    )
+    conn.execute(
+        """
+        UPDATE syllabi
+        SET year_of_study = ((semester - 1) / 2) + 1,
+            semester = ((semester - 1) % 2) + 1
+        WHERE semester > 2
         """
     )
 

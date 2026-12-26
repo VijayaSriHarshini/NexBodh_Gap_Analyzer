@@ -25,6 +25,7 @@ from .database import db_session
 
 USERS_COLLECTION = "nexbodh_users"
 SESSIONS_COLLECTION = "nexbodh_sessions"
+COLLEGES_COLLECTION = "nexbodh_colleges"
 METADATA_TOKEN_URL = (
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 )
@@ -611,6 +612,80 @@ def hydrate_all_from_firestore() -> int:
                 break
         _last_status["hydrated_users"] = loaded
         _last_status["last_error"] = None
+    except Exception as exc:
+        _last_status["last_error"] = str(exc)
+    hydrate_college_catalog()
+    return loaded
+
+
+def save_college_catalog_entry(entry: Dict[str, Any]) -> bool:
+    """Persist a community-added college & syllabus template (no personal student data)."""
+    if not is_enabled():
+        return False
+    try:
+        key = entry["catalog_key"]
+        doc_id = _doc_hash(key)
+        body = {
+            "fields": {
+                "catalog_key": {"stringValue": key},
+                "payload_json": {"stringValue": json.dumps(entry, separators=(",", ":"))},
+                "updated_at": {"doubleValue": float(time.time())},
+            }
+        }
+        _fs_request("PATCH", f"{COLLEGES_COLLECTION}/{doc_id}", body=body, timeout=8)
+        return True
+    except Exception as exc:
+        _last_status["last_error"] = str(exc)
+        return False
+
+
+def hydrate_college_catalog() -> int:
+    """Load all community-added colleges and syllabus templates from Firestore into SQLite."""
+    if not is_enabled():
+        return 0
+    loaded = 0
+    page_token: Optional[str] = None
+    try:
+        while True:
+            path = f"{COLLEGES_COLLECTION}?pageSize=100"
+            if page_token:
+                path += f"&pageToken={urllib.parse.quote(page_token)}"
+            resp = _fs_request("GET", path, timeout=12)
+            if not resp:
+                break
+            for doc in resp.get("documents") or []:
+                raw = ((doc.get("fields") or {}).get("payload_json") or {}).get("stringValue")
+                if not raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                    with db_session() as conn:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO college_catalog (
+                                catalog_key, college_name, affiliating_university, regulation,
+                                department, year_of_study, semester, source_filename,
+                                subjects_json, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                            """,
+                            (
+                                entry["catalog_key"],
+                                entry["college_name"],
+                                entry.get("affiliating_university", ""),
+                                entry.get("regulation", ""),
+                                entry.get("department", "CSE"),
+                                int(entry.get("year_of_study", 2)),
+                                int(entry.get("semester", 1)),
+                                entry.get("source_filename", ""),
+                                json.dumps(entry.get("subjects", [])),
+                            ),
+                        )
+                    loaded += 1
+                except Exception:
+                    continue
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                break
     except Exception as exc:
         _last_status["last_error"] = str(exc)
     return loaded

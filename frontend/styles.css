@@ -1271,3 +1271,82 @@ select.input, .select-compact { padding-right: 28px; text-overflow: ellipsis; ov
   .nav-pill { white-space: nowrap; flex-shrink: 0; }
 }
 
+/* Password show/hide toggle & double verification */
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-input-wrap .input {
+  padding-right: 54px;
+  width: 100%;
+}
+.pw-toggle-btn {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--primary, #0D5C54);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-family: inherit;
+}
+.pw-toggle-btn:hover {
+  background: #EFF7F5;
+}
+.pw-match-ok { color: #1E7E4A !important; font-weight: 600; }
+.pw-match-err { color: #B42318 !important; font-weight: 600; }
+
+/* Not-listed college bar & raw PDF preview */
+.syl-not-listed-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #FFF9EB;
+  border: 1px solid #EED5A4;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.inline-btn-link {
+  padding: 2px 6px !important;
+  color: #0D5C54 !important;
+  font-weight: 700 !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.confirm-check-row.share-row {
+  background: #FFFDF7;
+  border-color: #EED5A4;
+}
+.syl-preview-details {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.syl-preview-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.syl-raw-pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
+

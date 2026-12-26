@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import random
 import sqlite3
@@ -78,9 +79,10 @@ class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     email: str = Field(..., min_length=4, max_length=120)
     password: str = Field(..., min_length=6, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, max_length=128)
     department: str = Field(default="CSE", min_length=2, max_length=20)
     year_of_study: int = Field(default=2, ge=1, le=4)
-    semester: int = Field(default=4, ge=1, le=8)
+    semester: int = Field(default=1, ge=1, le=2)
     college_name: str = Field(default="", max_length=160)
     regulation: str = Field(default="", max_length=40)
     target_score: float = Field(default=82.0, ge=40.0, le=100.0)
@@ -96,7 +98,7 @@ class SettingsUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=100)
     department: Optional[str] = Field(default=None, min_length=2, max_length=20)
     year_of_study: Optional[int] = Field(default=None, ge=1, le=4)
-    semester: Optional[int] = Field(default=None, ge=1, le=8)
+    semester: Optional[int] = Field(default=None, ge=1, le=2)
     college_name: Optional[str] = Field(default=None, max_length=160)
     regulation: Optional[str] = Field(default=None, max_length=40)
     target_score: Optional[float] = Field(default=None, ge=40.0, le=100.0)
@@ -124,9 +126,10 @@ class SyllabusSubjectDraft(BaseModel):
 
 class SyllabusLookupRequest(BaseModel):
     college_name: str = Field(..., min_length=2, max_length=160)
+    affiliating_university: str = Field(default="", max_length=160)
     department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(..., ge=1, le=4)
-    semester: int = Field(..., ge=1, le=8)
+    semester: int = Field(..., ge=1, le=2)
     regulation: str = Field(default="", max_length=40)
     syllabus_url: str = Field(default="", max_length=500)
 
@@ -143,11 +146,12 @@ class SyllabusConfirmRequest(BaseModel):
     regulation: str = Field(default="", max_length=40)
     department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(default=2, ge=1, le=4)
-    semester: int = Field(default=4, ge=1, le=8)
-    source_type: str = Field(default="pdf_upload", pattern="^(default|pdf_upload|college_website|manual)$")
+    semester: int = Field(default=1, ge=1, le=2)
+    source_type: str = Field(default="pdf_upload", pattern="^(default|pdf_upload|college_website|manual|community_catalog)$")
     source_url: str = Field(default="", max_length=500)
     source_filename: str = Field(default="", max_length=200)
     use_default: bool = False
+    share_college_directory: bool = True
     subjects: List[SyllabusSubjectDraft] = Field(default_factory=list)
 
 
@@ -290,8 +294,38 @@ def _assert_topic_allowed(conn: sqlite3.Connection, topic_id: int, student_sylla
 
 @app.get("/api/universities")
 def get_universities() -> Dict[str, Any]:
-    """Return curated list of official Indian university syllabus portals."""
-    return {"universities": list_known_portals()}
+    """Return built-in TG/AP/National directory plus community-added colleges."""
+    portals = list_known_portals()
+    known_names = {p["name"].strip().lower() for p in portals}
+    known_shorts = {p["short"].strip().lower() for p in portals}
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT college_name, affiliating_university, regulation, department,
+                   year_of_study, semester, updated_at
+            FROM college_catalog
+            ORDER BY updated_at DESC
+            """
+        ).fetchall()
+    seen_comm = set()
+    for r in rows:
+        cname = (r["college_name"] or "").strip()
+        key = cname.lower()
+        if not cname or key in seen_comm or key in known_names or key in known_shorts:
+            continue
+        seen_comm.add(key)
+        portals.append(
+            {
+                "id": f"comm_{abs(hash(key)) % 10**8}",
+                "name": cname,
+                "short": cname[:18],
+                "state": r["affiliating_university"] or "Added by student",
+                "regulations": [r["regulation"]] if r["regulation"] else [],
+                "portal_url": "",
+                "community_added": True,
+            }
+        )
+    return {"universities": portals}
 
 
 @app.get("/api/curriculum")
@@ -348,6 +382,8 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     clean_email = payload.email.strip().lower()
     if "@" not in clean_email:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if payload.confirm_password is not None and payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match. Please re-enter carefully.")
 
     pw_hash = hash_password(payload.password)
     initials = "".join(part[0].upper() for part in clean_name.split()[:2] if part) or "ST"
@@ -528,7 +564,12 @@ async def parse_my_syllabus_pdf(
         raise HTTPException(status_code=400, detail="Syllabus PDF must be 10 MB or smaller.")
 
     try:
-        parsed = parse_syllabus_pdf(pdf_bytes, filename=filename)
+        parsed = parse_syllabus_pdf(
+            pdf_bytes,
+            filename=filename,
+            year_of_study=auth["student"].get("year_of_study"),
+            semester=auth["student"].get("semester"),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -541,7 +582,7 @@ async def parse_my_syllabus_pdf(
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
     parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
-    parsed["semester"] = auth["student"].get("semester", 4)
+    parsed["semester"] = min(2, max(1, int(auth["student"].get("semester") or 1)))
     parsed["private"] = True
     return parsed
 
@@ -551,8 +592,13 @@ def parse_my_syllabus_text(
     payload: SyllabusTextRequest,
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
-    """Parse pasted syllabus text privately into an editable draft."""
-    parsed = parse_syllabus_text(payload.text, default_subject_name=payload.default_subject_name)
+    """Parse pasted syllabus text into an editable draft."""
+    parsed = parse_syllabus_text(
+        payload.text,
+        default_subject_name=payload.default_subject_name,
+        year_of_study=auth["student"].get("year_of_study"),
+        semester=auth["student"].get("semester"),
+    )
     parsed["source_type"] = "manual"
     parsed["source_filename"] = ""
     parsed["source_url"] = ""
@@ -560,9 +606,16 @@ def parse_my_syllabus_text(
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
     parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
-    parsed["semester"] = auth["student"].get("semester", 4)
+    parsed["semester"] = min(2, max(1, int(auth["student"].get("semester") or 1)))
     parsed["private"] = True
     return parsed
+
+
+def _make_catalog_key(college_name: str, regulation: str, dept: str, year: int, sem: int) -> str:
+    c_norm = "".join(ch for ch in (college_name or "").lower() if ch.isalnum())[:60]
+    r_norm = "".join(ch for ch in (regulation or "").lower() if ch.isalnum())[:20] or "any"
+    d_norm = "".join(ch for ch in (dept or "cse").lower() if ch.isalnum())[:12]
+    return f"{c_norm}|{r_norm}|{d_norm}|{year}-{sem}"
 
 
 @app.post("/api/me/syllabus/lookup")
@@ -570,14 +623,67 @@ def lookup_my_college_syllabus(
     payload: SyllabusLookupRequest,
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
-    """Look up official college/university syllabus portal and safely try retrieving subjects."""
+    """Check community-added colleges first, then official university portals."""
+    clean_college = payload.college_name.strip()
+    clean_reg = payload.regulation.strip().upper()
+    clean_dept = payload.department.strip().upper()
+
+    # 1. Check saved community college_catalog first (skip only if user provided an explicit URL)
+    if not payload.syllabus_url.strip():
+        c_low = clean_college.lower()
+        with db_session() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM college_catalog
+                WHERE (LOWER(college_name) = ? OR LOWER(college_name) LIKE ?)
+                  AND UPPER(department) = ?
+                  AND year_of_study = ?
+                  AND semester = ?
+                ORDER BY CASE WHEN UPPER(regulation) = ? THEN 0 ELSE 1 END, updated_at DESC
+                LIMIT 1
+                """,
+                (c_low, f"%{c_low}%", clean_dept, payload.year_of_study, payload.semester, clean_reg),
+            ).fetchall()
+        if rows:
+            cat = rows[0]
+            try:
+                subjects = json.loads(cat["subjects_json"] or "[]")
+            except Exception:
+                subjects = []
+            if subjects:
+                return {
+                    "college_name": cat["college_name"],
+                    "entered_college_name": clean_college,
+                    "university_name": cat["affiliating_university"] or "",
+                    "department": cat["department"],
+                    "year_of_study": int(cat["year_of_study"]),
+                    "semester": int(cat["semester"]),
+                    "overall_semester": (int(cat["year_of_study"]) - 1) * 2 + int(cat["semester"]),
+                    "regulation": cat["regulation"] or clean_reg,
+                    "portal_url": "",
+                    "source_url": "",
+                    "source_filename": cat["source_filename"] or "",
+                    "source_type": "community_catalog",
+                    "candidate_links": [],
+                    "fetch_status": "community_match",
+                    "subjects": subjects,
+                    "total_subjects": len(subjects),
+                    "total_topics": sum(len(s.get("topics") or []) for s in subjects),
+                    "message": (
+                        f"Found a saved syllabus for {cat['college_name']} (Year {cat['year_of_study']} Sem {cat['semester']} {cat['department']})"
+                        " added by an earlier student! Please confirm your college details and subjects before proceeding."
+                    ),
+                }
+
+    # 2. Fall back to official university portal directory / safe HTTPS fetch
     res = lookup_syllabus_from_web(
-        college_name=payload.college_name,
-        department=payload.department,
+        college_name=clean_college,
+        department=clean_dept,
         year_of_study=payload.year_of_study,
         semester=payload.semester,
-        regulation=payload.regulation,
+        regulation=clean_reg,
         syllabus_url=payload.syllabus_url,
+        affiliating_university=payload.affiliating_university,
     )
     res["source_type"] = "college_website"
     res["private"] = True
@@ -589,7 +695,7 @@ def confirm_my_syllabus(
     payload: SyllabusConfirmRequest,
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
-    """Persist student-confirmed college details & private syllabus (isolated per user)."""
+    """Persist confirmed college details & private syllabus; optionally save college+syllabus to directory."""
     if not payload.confirmed:
         raise HTTPException(
             status_code=400,
@@ -608,8 +714,9 @@ def confirm_my_syllabus(
             detail="Please add at least one subject to your syllabus, or choose the default Core CS template.",
         )
 
+    catalog_subjects_for_share: List[Dict[str, Any]] = []
+
     with db_session() as conn:
-        # Remove student's previous private syllabus if replacing it (clean replacement)
         old_syl = conn.execute("SELECT syllabus_id FROM students WHERE id = ?", (sid,)).fetchone()
         old_syl_id = old_syl["syllabus_id"] if old_syl else None
 
@@ -660,6 +767,7 @@ def confirm_my_syllabus(
                     SyllabusTopicDraft(name=f"{s_name[:50]} Fundamentals", difficulty_level=1, key_concepts=s_name),
                 ]
                 seen_t = set()
+                saved_topics_list: List[Dict[str, Any]] = []
                 for t in topics_in:
                     t_name = t.name.strip()
                     if not t_name or t_name.lower() in seen_t:
@@ -675,6 +783,41 @@ def confirm_my_syllabus(
                             t.prerequisites.strip(), (t.key_concepts or t_name).strip(),
                         ),
                     )
+                    saved_topics_list.append(
+                        {
+                            "name": t_name[:95],
+                            "difficulty_level": t.difficulty_level,
+                            "prerequisites": t.prerequisites.strip(),
+                            "key_concepts": (t.key_concepts or t_name).strip(),
+                        }
+                    )
+                catalog_subjects_for_share.append(
+                    {
+                        "code": code,
+                        "short_name": s_short,
+                        "name": s_name,
+                        "credits": subj.credits,
+                        "topics": saved_topics_list,
+                    }
+                )
+
+            # Save college & syllabus structure (NO personal data) so the next student sees it!
+            if payload.share_college_directory and clean_college and catalog_subjects_for_share:
+                cat_key = _make_catalog_key(clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO college_catalog (
+                        catalog_key, college_name, affiliating_university, regulation,
+                        department, year_of_study, semester, source_filename,
+                        subjects_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                    """,
+                    (
+                        cat_key, clean_college, clean_univ, clean_reg, clean_dept,
+                        payload.year_of_study, payload.semester, payload.source_filename.strip(),
+                        json.dumps(catalog_subjects_for_share),
+                    ),
+                )
 
         conn.execute(
             """
@@ -686,12 +829,27 @@ def confirm_my_syllabus(
             (clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester, new_syl_id, sid),
         )
 
-        # Clean up replaced private syllabus owned strictly by this student
         if old_syl_id is not None and old_syl_id != new_syl_id:
             conn.execute(
                 "DELETE FROM syllabi WHERE id = ? AND owner_student_id = ?",
                 (old_syl_id, sid),
             )
+
+    if not payload.use_default and payload.share_college_directory and clean_college and catalog_subjects_for_share:
+        cat_key = _make_catalog_key(clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester)
+        firestore_sync.save_college_catalog_entry(
+            {
+                "catalog_key": cat_key,
+                "college_name": clean_college,
+                "affiliating_university": clean_univ,
+                "regulation": clean_reg,
+                "department": clean_dept,
+                "year_of_study": payload.year_of_study,
+                "semester": payload.semester,
+                "source_filename": payload.source_filename.strip(),
+                "subjects": catalog_subjects_for_share,
+            }
+        )
 
     firestore_sync.sync_student(sid)
     report = ml_engine.analyze_student(sid)

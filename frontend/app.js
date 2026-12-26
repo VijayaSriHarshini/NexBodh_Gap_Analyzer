@@ -235,7 +235,8 @@
     $("#syl-web-reg").value = s.regulation || "";
     if (s.department) $("#syl-web-dept").value = s.department;
     $("#syl-web-year").value = String(s.year_of_study || 2);
-    $("#syl-web-sem").value = String(s.semester || 4);
+    $("#syl-web-sem").value = String(Math.min(2, Math.max(1, Number(s.semester || 1))));
+    $("#syl-web-affil").value = "";
     $("#syl-web-status").classList.add("hidden");
     $("#syl-web-links").classList.add("hidden");
     $("#syl-pdf-status").classList.add("hidden");
@@ -410,9 +411,53 @@
     $("#form-login").addEventListener("submit", handleLogin);
     $("#form-register").addEventListener("submit", handleRegister);
 
-    // Private Syllabus Onboarding & Confirmation events
+    // Show / Hide password toggles on both Sign In and Create Account
+    $$(".pw-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById(btn.dataset.target);
+        if (!input) return;
+        const showing = input.type === "text";
+        input.type = showing ? "password" : "text";
+        btn.textContent = showing ? "Show" : "Hide";
+        btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+      });
+    });
+
+    // Live double-verification password match feedback
+    const updatePwMatchHint = () => {
+      const p1 = $("#reg-password").value;
+      const p2 = $("#reg-password-confirm").value;
+      const hint = $("#reg-pw-match-hint");
+      if (!p2) {
+        hint.classList.add("hidden");
+        return;
+      }
+      hint.classList.remove("hidden");
+      if (p1 === p2) {
+        hint.textContent = "Passwords match.";
+        hint.className = "muted-xs pw-match-ok";
+      } else {
+        hint.textContent = "Passwords do not match yet.";
+        hint.className = "muted-xs pw-match-err";
+      }
+    };
+    $("#reg-password").addEventListener("input", updatePwMatchHint);
+    $("#reg-password-confirm").addEventListener("input", updatePwMatchHint);
+
+    // Syllabus Onboarding & Confirmation events
     $("#syl-opt-pdf").addEventListener("click", () => switchSyllabusOption("pdf"));
     $("#syl-opt-web").addEventListener("click", () => switchSyllabusOption("web"));
+    $("#syl-not-listed-btn").addEventListener("click", () => {
+      const typedCollege = $("#syl-web-college").value.trim();
+      if (typedCollege && state.student) {
+        state.student.college_name = typedCollege;
+      }
+      switchSyllabusOption("pdf");
+      showSylStatus(
+        "#syl-pdf-status",
+        `Upload the syllabus PDF for "${typedCollege || "your college"}" below. You can save it to the college list on the next step so future students see it too!`
+      );
+    });
     $("#syl-logout-btn").addEventListener("click", () => performLogout("You signed out safely."));
     $("#syl-back-workspace-btn").addEventListener("click", () => showWorkspace());
 
@@ -669,6 +714,13 @@
     const errBox = $("#register-error");
     const btn = $("#btn-register-submit");
     errBox.classList.add("hidden");
+    const regPw = $("#reg-password").value;
+    const regPwConfirm = $("#reg-password-confirm").value;
+    if (regPw !== regPwConfirm) {
+      errBox.textContent = "Passwords do not match. Please re-enter carefully.";
+      errBox.classList.remove("hidden");
+      return;
+    }
     btn.disabled = true;
     btn.textContent = "Creating account…";
     try {
@@ -678,7 +730,8 @@
         body: JSON.stringify({
           name: $("#reg-name").value.trim(),
           email: $("#reg-email").value.trim(),
-          password: $("#reg-password").value,
+          password: regPw,
+          confirm_password: regPwConfirm,
           college_name: $("#reg-college").value.trim(),
           regulation: $("#reg-reg").value.trim(),
           department: $("#reg-dept").value,
@@ -690,6 +743,7 @@
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not create account.");
       $("#form-register").reset();
+      $("#reg-pw-match-hint").classList.add("hidden");
       await finishAuth(data, `Welcome to Nexbodh, ${data.student.name}!`);
     } catch (err) {
       errBox.textContent = err.message;
@@ -747,7 +801,9 @@
         subjects: (parsed.subjects && parsed.subjects.length)
           ? parsed.subjects
           : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }],
-        summary_note: `Source: Private PDF (${file.name}) · ${parsed.page_count || 1} page(s) · Visible only to you.${parsed.warning ? " " + parsed.warning : ""}`,
+        text_preview: parsed.text_preview || "",
+        has_warning: Boolean(parsed.warning),
+        summary_note: `Source: PDF (${file.name}) · ${parsed.page_count || 1} page(s).${parsed.used_section_slice ? " Filtered to your selected Year & Sem." : ""}${parsed.warning ? " " + parsed.warning : ""}`,
       });
     } catch (err) {
       showSylStatus("#syl-pdf-status", err.message, "error");
@@ -806,6 +862,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           college_name: college,
+          affiliating_university: $("#syl-web-affil").value.trim(),
           department: $("#syl-web-dept").value,
           year_of_study: Number($("#syl-web-year").value),
           semester: Number($("#syl-web-sem").value),
@@ -858,18 +915,22 @@
       }
 
       if (isSuccess) {
+        const isComm = res.source_type === "community_catalog";
         openSyllabusConfirm({
-          source_type: "college_website",
-          source_filename: "",
+          source_type: isComm ? "community_catalog" : "college_website",
+          source_filename: res.source_filename || "",
           source_url: res.source_url || "",
           college_name: res.college_name || college,
-          university_name: res.university_name || "",
+          university_name: res.university_name || $("#syl-web-affil").value.trim(),
           regulation: res.regulation || $("#syl-web-reg").value.trim(),
           department: res.department || $("#syl-web-dept").value,
           year_of_study: res.year_of_study || Number($("#syl-web-year").value),
-          semester: res.semester || Number($("#syl-web-sem").value),
+          semester: Math.min(2, Math.max(1, Number(res.semester || $("#syl-web-sem").value))),
           subjects: res.subjects,
-          summary_note: `Source: Official Website (${res.source_url || res.portal_url}) · Please verify college details & subjects carefully.`,
+          text_preview: res.text_preview || "",
+          summary_note: isComm
+            ? `Source: Saved College Directory (${res.college_name}) · Please confirm details before proceeding.`
+            : `Source: Official Website (${res.source_url || res.portal_url}) · Please verify college details & subjects carefully.`,
         });
       }
     } catch (err) {
@@ -902,8 +963,19 @@
     $("#cfm-reg").value = draft.regulation || "";
     $("#cfm-dept").value = draft.department || "CSE";
     $("#cfm-year").value = String(draft.year_of_study || 2);
-    $("#cfm-sem").value = String(draft.semester || 4);
-    $("#cfm-source-summary").textContent = draft.summary_note || "Private syllabus — visible only to your account.";
+    $("#cfm-sem").value = String(Math.min(2, Math.max(1, Number(draft.semester || 1))));
+    $("#cfm-source-summary").textContent = draft.summary_note || "Your account and scores always stay private.";
+    const prevDetails = $("#cfm-preview-details");
+    const rawPre = $("#cfm-raw-preview");
+    if (draft.text_preview) {
+      rawPre.textContent = draft.text_preview;
+      prevDetails.classList.remove("hidden");
+      prevDetails.open = Boolean(draft.has_warning);
+    } else {
+      rawPre.textContent = "";
+      prevDetails.classList.add("hidden");
+    }
+    $("#cfm-share-checkbox").checked = true;
     $("#cfm-agree-checkbox").checked = false;
     $("#cfm-error").classList.add("hidden");
 
@@ -1002,6 +1074,7 @@
         body: JSON.stringify({
           confirmed: true,
           use_default: false,
+          share_college_directory: $("#cfm-share-checkbox").checked,
           college_name: college,
           university_name: state.syllabusDraft?.university_name || "",
           regulation: $("#cfm-reg").value.trim(),
@@ -1018,11 +1091,12 @@
       state.curriculum = data.curriculum;
       state.report = data.report;
       if (data.session) syncSessionTimer(data.session);
+      loadUniversities();
       populateCurriculumSelects();
       showWorkspace();
       switchView("analyzer");
       renderAllActiveViews();
-      toast(`Confirmed private syllabus for ${college} (${validSubjects.length} subjects)!`);
+      toast(`Confirmed syllabus for ${college} (${validSubjects.length} subjects)!`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
@@ -1071,7 +1145,7 @@
     $("#set-college").value = state.student.college_name || "";
     $("#set-reg").value = state.student.regulation || "";
     $("#set-year").value = String(state.student.year_of_study || 2);
-    $("#set-sem").value = String(state.student.semester);
+    $("#set-sem").value = String(Math.min(2, Math.max(1, Number(state.student.semester || 1))));
     $("#set-target").value = state.student.target_score;
     $("#set-att").value = state.student.attendance_pct;
     const syl = state.curriculum?.syllabus;

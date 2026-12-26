@@ -70,13 +70,16 @@
           </div>
           <div class="form-field">
             <label for="login-password" class="field-label">Password</label>
-            <input id="login-password" type="password" class="input" placeholder="Enter your password" autocomplete="current-password" required />
+            <div class="password-input-wrap">
+              <input id="login-password" type="password" class="input" placeholder="Enter your password" autocomplete="current-password" required />
+              <button type="button" class="pw-toggle-btn" data-target="login-password" aria-label="Show password">Show</button>
+            </div>
           </div>
           <div id="login-error" class="form-error hidden"></div>
           <button type="submit" class="btn btn-primary btn-full" id="btn-login-submit">Sign In to My Workspace</button>
         </form>
 
-        <!-- Clean Create Account Form (NO fake baseline sliders, NO timeout question) -->
+        <!-- Clean Create Account Form -->
         <form id="form-register" class="stacked-form hidden">
           <div class="form-field">
             <label for="reg-name" class="field-label">Full Name *</label>
@@ -86,20 +89,34 @@
             <label for="reg-email" class="field-label">Email Address *</label>
             <input id="reg-email" type="email" class="input" placeholder="ananya@college.edu" autocomplete="email" required />
           </div>
-          <div class="form-field">
-            <label for="reg-password" class="field-label">Password * (minimum 6 characters)</label>
-            <input id="reg-password" type="password" class="input" minlength="6" placeholder="Create a password" autocomplete="new-password" required />
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="reg-password" class="field-label">Password * (min 6 chars)</label>
+              <div class="password-input-wrap">
+                <input id="reg-password" type="password" class="input" minlength="6" placeholder="Create password" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle-btn" data-target="reg-password" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label for="reg-password-confirm" class="field-label">Confirm Password *</label>
+              <div class="password-input-wrap">
+                <input id="reg-password-confirm" type="password" class="input" minlength="6" placeholder="Re-enter password" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle-btn" data-target="reg-password-confirm" aria-label="Show confirm password">Show</button>
+              </div>
+            </div>
           </div>
+          <div id="reg-pw-match-hint" class="muted-xs hidden"></div>
           <div class="form-row-2">
             <div class="form-field">
               <label for="reg-college" class="field-label">College / University Name *</label>
-              <input id="reg-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, VTU, Anna Univ…" required />
+              <input id="reg-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, CBIT, VNR VJIET, VRSEC…" required />
             </div>
             <div class="form-field">
               <label for="reg-reg" class="field-label">Regulation (optional)</label>
-              <input id="reg-reg" type="text" class="input" placeholder="e.g. R22, R20, CBCS" />
+              <input id="reg-reg" type="text" class="input" placeholder="e.g. R22, R23, CBCS" />
             </div>
           </div>
+          <div class="muted-xs" style="margin-top:-4px;line-height:1.4;">Not listed? Type your college name above — you can upload its syllabus PDF next and save it for future students from your college.</div>
           <div class="form-row-3">
             <div class="form-field">
               <label for="reg-dept" class="field-label">Branch</label>
@@ -120,10 +137,8 @@
             <div class="form-field">
               <label for="reg-sem" class="field-label">Semester</label>
               <select id="reg-sem" class="input">
-                <option value="1">Sem 1</option><option value="2">Sem 2</option>
-                <option value="3">Sem 3</option><option value="4">Sem 4</option>
-                <option value="5" selected>Sem 5</option><option value="6">Sem 6</option>
-                <option value="7">Sem 7</option><option value="8">Sem 8</option>
+                <option value="1" selected>Sem 1</option>
+                <option value="2">Sem 2</option>
               </select>
             </div>
           </div>
@@ -131,7 +146,7 @@
             <label for="reg-target" class="field-label">Target Score %</label>
             <input id="reg-target" type="number" min="40" max="100" value="82" class="input" />
           </div>
-          <div class="muted-xs" style="line-height:1.45;">Next, you'll choose either a <strong>private syllabus PDF upload</strong> or <strong>official college website lookup</strong> and confirm your college details before entering your workspace.</div>
+          <div class="muted-xs" style="line-height:1.45;">Next, you'll upload your syllabus PDF or fetch it from your college website and confirm your college details before entering your workspace.</div>
 
           <div id="register-error" class="form-error hidden"></div>
           <button type="submit" class="btn btn-primary btn-full" id="btn-register-submit">Continue to Syllabus Setup →</button>
@@ -147,13 +162,13 @@
   <!-- ============================================================ -->
   <!-- PRIVATE SYLLABUS SETUP & MANDATORY CONFIRMATION GATE         -->
   <!-- ============================================================ -->
-  <section id="syllabus-screen" class="auth-screen hidden" aria-label="Set up your private syllabus">
+  <section id="syllabus-screen" class="auth-screen hidden" aria-label="Set up your college syllabus">
     <div class="syllabus-shell">
       <div class="syl-header">
         <div>
-          <span class="badge badge-info">100% Private · Never Shared With Other Students</span>
+          <span class="badge badge-info">Your Account &amp; Scores Stay 100% Private</span>
           <h1 class="syl-title">Set Up Your College Syllabus</h1>
-          <p class="muted-sm">Choose either option below. We'll ask you to confirm your college details and subjects before opening your workspace.</p>
+          <p class="muted-sm">Upload your syllabus PDF or look it up from your college website. You'll confirm your college details before opening your workspace.</p>
         </div>
         <div class="syl-header-actions">
           <button type="button" id="syl-back-workspace-btn" class="btn btn-secondary btn-sm hidden">Back to Workspace</button>
@@ -161,32 +176,32 @@
         </div>
       </div>
 
-      <!-- Step A: Choose Option 1 (Private PDF) or Option 2 (College Website) -->
+      <!-- Step A: Choose Option 1 (PDF) or Option 2 (College Website / Directory) -->
       <div id="syl-choice-stage" class="syl-card">
         <div class="syl-option-tabs" role="tablist">
           <button type="button" id="syl-opt-pdf" class="syl-opt-tab active" role="tab" aria-selected="true">
-            <strong>1. Upload Syllabus PDF (Private)</strong>
-            <span>Processed in memory only for your account</span>
+            <strong>1. Upload Syllabus PDF</strong>
+            <span>Add your PDF (supports unlisted colleges too)</span>
           </button>
           <button type="button" id="syl-opt-web" class="syl-opt-tab" role="tab" aria-selected="false">
-            <strong>2. Fetch from College Website</strong>
-            <span>Enter college, year &amp; semester to look it up</span>
+            <strong>2. Select / Fetch College Syllabus</strong>
+            <span>Search TG, AP &amp; National colleges or added PDFs</span>
           </button>
         </div>
 
-        <!-- Option 1 Panel: Private PDF Upload -->
+        <!-- Option 1 Panel: PDF Upload -->
         <div id="syl-panel-pdf" class="syl-panel">
           <div id="syl-pdf-dropzone" class="dropzone">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
             <div style="font-weight:700;margin-top:6px;">Drop your syllabus PDF here or browse</div>
-            <div class="muted-xs">Text-based PDF up to 10 MB · Parsed privately in memory, never shared.</div>
+            <div class="muted-xs">Text-based PDF up to 10 MB · Works with JNTUH, JNTUK, JNTUA, OU, VTU &amp; autonomous PDFs.</div>
             <input id="syl-pdf-input" type="file" accept=".pdf,application/pdf" class="hidden" />
             <button type="button" id="syl-pdf-browse-btn" class="btn btn-primary btn-sm" style="margin-top:10px;">Choose Syllabus PDF</button>
           </div>
           <div id="syl-pdf-status" class="syl-status-box hidden"></div>
 
           <div class="syl-alt-row">
-            <button type="button" id="syl-toggle-paste-btn" class="btn btn-ghost btn-sm">Scanned PDF? Paste syllabus text instead</button>
+            <button type="button" id="syl-toggle-paste-btn" class="btn btn-ghost btn-sm">Scanned PDF or weird layout? Paste syllabus text</button>
             <button type="button" id="syl-manual-start-btn" class="btn btn-ghost btn-sm">Or add subjects manually</button>
           </div>
           <div id="syl-paste-box" class="stacked-form hidden" style="margin-top:10px;">
@@ -198,19 +213,27 @@
           </div>
         </div>
 
-        <!-- Option 2 Panel: College Name + Year + Sem Website Lookup -->
+        <!-- Option 2 Panel: College Name + Year + Sem Lookup -->
         <form id="syl-web-form" class="syl-panel stacked-form hidden">
           <div class="form-row-2">
             <div class="form-field">
               <label for="syl-web-college" class="field-label">College / University Name *</label>
-              <input id="syl-web-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, Osmania University, Anna University, VTU" required />
+              <input id="syl-web-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, CBIT, VNR VJIET, VRSEC, GVP…" required />
             </div>
             <div class="form-field">
-              <label for="syl-web-reg" class="field-label">Regulation (optional)</label>
-              <input id="syl-web-reg" type="text" class="input" placeholder="e.g. R22, R20, R2021, CBCS" />
+              <label for="syl-web-affil" class="field-label">Affiliating University (optional)</label>
+              <input id="syl-web-affil" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, OU, JNTUK, JNTUA" />
             </div>
           </div>
-          <div class="form-row-3">
+          <div class="syl-not-listed-bar">
+            <span>College not listed?</span>
+            <button type="button" id="syl-not-listed-btn" class="btn btn-ghost btn-sm inline-btn-link">Add your college &amp; upload syllabus PDF →</button>
+          </div>
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="syl-web-reg" class="field-label">Regulation (optional)</label>
+              <input id="syl-web-reg" type="text" class="input" placeholder="e.g. R22, R23, R20, CBCS" />
+            </div>
             <div class="form-field">
               <label for="syl-web-dept" class="field-label">Branch</label>
               <select id="syl-web-dept" class="input">
@@ -220,6 +243,8 @@
                 <option value="CIVIL">CIVIL</option><option value="OTHER">OTHER</option>
               </select>
             </div>
+          </div>
+          <div class="form-row-2">
             <div class="form-field">
               <label for="syl-web-year" class="field-label">Year *</label>
               <select id="syl-web-year" class="input">
@@ -230,22 +255,20 @@
             <div class="form-field">
               <label for="syl-web-sem" class="field-label">Semester *</label>
               <select id="syl-web-sem" class="input">
-                <option value="1">Sem 1</option><option value="2">Sem 2</option>
-                <option value="3">Sem 3</option><option value="4">Sem 4</option>
-                <option value="5" selected>Sem 5</option><option value="6">Sem 6</option>
-                <option value="7">Sem 7</option><option value="8">Sem 8</option>
+                <option value="1" selected>Sem 1</option>
+                <option value="2">Sem 2</option>
               </select>
             </div>
           </div>
           <div class="form-field">
             <label for="syl-web-url" class="field-label">Direct Official Syllabus Page or PDF URL (optional)</label>
-            <input id="syl-web-url" type="url" class="input" placeholder="https://your-college.edu/syllabus-sem5.pdf" />
-            <div class="muted-xs">Leave blank to search our official university syllabus portal directory first.</div>
+            <input id="syl-web-url" type="url" class="input" placeholder="https://your-college.edu/syllabus-3-1.pdf" />
+            <div class="muted-xs">We check saved community colleges first, then official TG/AP/National portals.</div>
           </div>
           <div id="syl-web-status" class="syl-status-box hidden"></div>
           <div id="syl-web-links" class="syl-links-list hidden"></div>
           <div class="syl-alt-row" style="justify-content:flex-start;gap:10px;">
-            <button type="submit" id="syl-web-fetch-btn" class="btn btn-primary">Look Up Syllabus from Website →</button>
+            <button type="submit" id="syl-web-fetch-btn" class="btn btn-primary">Find / Fetch Syllabus →</button>
             <button type="button" id="syl-web-review-btn" class="btn btn-secondary">Confirm Details &amp; Enter Subjects</button>
           </div>
         </form>
@@ -259,8 +282,8 @@
       <div id="syl-confirm-stage" class="syl-card hidden">
         <div class="syl-confirm-head">
           <div>
-            <h2 class="card-title">Confirm Your College Details &amp; Private Syllabus</h2>
-            <p class="card-desc">Please verify your college name, year, semester, and extracted subjects below before proceeding. You can edit anything right here.</p>
+            <h2 class="card-title">Confirm Your College Details &amp; Syllabus</h2>
+            <p class="card-desc">Please verify your college name, year, semester (1 or 2), and subjects below before proceeding. You can edit anything right here.</p>
           </div>
           <button type="button" id="syl-edit-source-btn" class="btn btn-secondary btn-sm">&larr; Back</button>
         </div>
@@ -269,7 +292,7 @@
           <div class="form-row-2">
             <div class="form-field">
               <label for="cfm-college" class="field-label">College / University Name *</label>
-              <input id="cfm-college" type="text" class="input" required />
+              <input id="cfm-college" list="university-datalist" type="text" class="input" required />
             </div>
             <div class="form-field">
               <label for="cfm-reg" class="field-label">Regulation</label>
@@ -291,14 +314,16 @@
             <div class="form-field">
               <label for="cfm-sem" class="field-label">Semester</label>
               <select id="cfm-sem" class="input">
-                <option value="1">Sem 1</option><option value="2">Sem 2</option>
-                <option value="3">Sem 3</option><option value="4">Sem 4</option>
-                <option value="5">Sem 5</option><option value="6">Sem 6</option>
-                <option value="7">Sem 7</option><option value="8">Sem 8</option>
+                <option value="1" selected>Sem 1</option>
+                <option value="2">Sem 2</option>
               </select>
             </div>
           </div>
           <div id="cfm-source-summary" class="muted-xs"></div>
+          <details id="cfm-preview-details" class="syl-preview-details hidden">
+            <summary>Inspect raw text extracted from PDF</summary>
+            <pre id="cfm-raw-preview" class="syl-raw-pre"></pre>
+          </details>
         </div>
 
         <div class="syl-subjects-header">
@@ -306,6 +331,11 @@
           <button type="button" id="cfm-add-subject-btn" class="btn btn-secondary btn-sm">+ Add Subject</button>
         </div>
         <div id="cfm-subjects-list" class="cfm-subjects-list"></div>
+
+        <label class="confirm-check-row share-row">
+          <input type="checkbox" id="cfm-share-checkbox" checked />
+          <span>Save this <strong>college name &amp; syllabus subjects</strong> to the college list so the next student from your college sees it too. <span class="muted-xs">(Your account, email &amp; quiz scores always stay private.)</span></span>
+        </label>
 
         <label class="confirm-check-row">
           <input type="checkbox" id="cfm-agree-checkbox" />
@@ -833,10 +863,8 @@
           <div class="form-field">
             <label for="set-sem" class="field-label">Semester</label>
             <select id="set-sem" class="input">
-              <option value="1">Sem 1</option><option value="2">Sem 2</option>
-              <option value="3">Sem 3</option><option value="4">Sem 4</option>
-              <option value="5">Sem 5</option><option value="6">Sem 6</option>
-              <option value="7">Sem 7</option><option value="8">Sem 8</option>
+              <option value="1">Sem 1</option>
+              <option value="2">Sem 2</option>
             </select>
           </div>
           <div class="form-field">
