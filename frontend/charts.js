@@ -1,4 +1,4 @@
-/* Edvanta — Zero-dependency Interactive SVG Charting Library */
+/* Nexbodh — Zero-dependency Interactive SVG Charting Library */
 
 window.EVCharts = (function () {
   function esc(str) {

@@ -1,4 +1,4 @@
-/* Edvanta — Private Student Learning Gap Analyzer Design System */
+/* Nexbodh — Private Student Learning Gap Analyzer Design System */
 
 :root {
   --bg: #F8F7F3;
@@ -780,7 +780,7 @@ select.input, .select-compact { padding-right: 28px; text-overflow: ellipsis; ov
 }
 
 /* ============================================================
-   Edvanta v3: Auth Gate, Account Menu & Auto-Logout Timer
+   Nexbodh v3: Auth Gate, Account Menu & Auto-Logout Timer
    ============================================================ */
 .auth-screen {
   min-height: 100vh;

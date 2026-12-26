@@ -1,4 +1,4 @@
-"""Machine Learning engine for Edvanta.
+"""Machine Learning engine for Nexbodh.
 
 Uses scikit-learn for:
 1. RandomForestClassifier: predicts next-assessment risk tier (At Risk / Needs Focus / On Track)

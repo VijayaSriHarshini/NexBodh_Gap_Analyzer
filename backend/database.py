@@ -1,4 +1,4 @@
-"""SQLite database management and schema initialization for Edvanta."""
+"""SQLite database management and schema initialization for Nexbodh."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Iterator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-DB_PATH = Path(os.environ.get("EDVANTA_DB_PATH", str(DATA_DIR / "edvanta.db")))
+DB_PATH = Path(os.environ.get("NEXBODH_DB_PATH", str(DATA_DIR / "nexbodh.db")))
 
 
 def get_connection() -> sqlite3.Connection:
@@ -168,7 +168,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """Safely migrate older Edvanta databases missing new auth/timeout columns."""
+    """Safely migrate older Nexbodh databases missing new auth/timeout columns."""
     existing = {r["name"] for r in conn.execute("PRAGMA table_info(students)").fetchall()}
     migrations = [
         ("password_hash", "ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),

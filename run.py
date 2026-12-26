@@ -21,10 +21,10 @@ except ImportError:
     pass
 
 # Ensure SQLite points to a writable location when running on read-only app mounts
-db_env = os.environ.get("EDVANTA_DB_PATH")
+db_env = os.environ.get("NEXBODH_DB_PATH")
 if db_env:
     target = Path(db_env)
-    seeded = BASE_DIR / "data" / "edvanta.db"
+    seeded = BASE_DIR / "data" / "nexbodh.db"
     if not target.exists() and seeded.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(str(seeded), str(target))

@@ -1,4 +1,4 @@
-"""FastAPI application for Edvanta: Private Student Learning Gap Analyzer."""
+"""FastAPI application for Nexbodh: Private Student Learning Gap Analyzer."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Edvanta API",
+    title="Nexbodh API",
     description="Private, Open-Access Student Learning Gap Analyzer with Fixed 2-Min Auto-Timeout",
     version="3.1.0",
     lifespan=lifespan,
@@ -145,7 +145,7 @@ def health() -> Dict[str, Any]:
     bundle = ml_engine.ensure_trained()
     return {
         "status": "ok",
-        "service": "Edvanta",
+        "service": "Nexbodh",
         "version": "3.1.0",
         "session_timeout_minutes": SESSION_TIMEOUT_MINUTES,
         "model_trained_at": bundle.trained_at,
@@ -192,7 +192,7 @@ def download_csv_template():
     return PlainTextResponse(
         content=sample,
         media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="edvanta_score_template.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="nexbodh_score_template.csv"'},
     )
 
 
@@ -210,12 +210,12 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
 
     pw_hash = hash_password(payload.password)
     initials = "".join(part[0].upper() for part in clean_name.split()[:2] if part) or "ST"
-    roll_no = f"EDV{initials}{random.randint(1000, 9999)}"
+    roll_no = f"NXB{initials}{random.randint(1000, 9999)}"
 
     try:
         with db_session() as conn:
             while conn.execute("SELECT 1 FROM students WHERE roll_no = ?", (roll_no,)).fetchone():
-                roll_no = f"EDV{initials}{random.randint(1000, 9999)}"
+                roll_no = f"NXB{initials}{random.randint(1000, 9999)}"
             cur = conn.execute(
                 """
                 INSERT INTO students (
@@ -341,7 +341,7 @@ def export_my_report(
     if fmt == "json":
         return JSONResponse(
             content=report,
-            headers={"Content-Disposition": f'attachment; filename="edvanta_{roll}_report.json"'},
+            headers={"Content-Disposition": f'attachment; filename="nexbodh_{roll}_report.json"'},
         )
 
     buf = io.StringIO()
@@ -361,7 +361,7 @@ def export_my_report(
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="edvanta_{roll}_report.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="nexbodh_{roll}_report.csv"'},
     )
 
 
@@ -839,4 +839,4 @@ def serve_index():
     index_file = FRONTEND_DIR / "index.html"
     if index_file.exists():
         return FileResponse(str(index_file))
-    return JSONResponse({"message": "Edvanta API is running."})
+    return JSONResponse({"message": "Nexbodh API is running."})

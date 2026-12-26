@@ -14,5 +14,5 @@ pip install --quiet --upgrade pip
 pip install --quiet -r requirements.txt
 
 PORT="${PORT:-8000}"
-echo "Starting Edvanta on http://localhost:${PORT}"
+echo "Starting Nexbodh on http://localhost:${PORT}"
 exec uvicorn backend.main:app --host 0.0.0.0 --port "${PORT}"

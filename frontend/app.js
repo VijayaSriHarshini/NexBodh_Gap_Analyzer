@@ -1,7 +1,7 @@
-/* Edvanta — Private Student Learning Gap Analyzer SPA (Silent Backend Auto-Logout) */
+/* Nexbodh — Private Student Learning Gap Analyzer SPA (Silent Backend Auto-Logout) */
 
 (function () {
-  const TOKEN_KEY = "edvanta_session_token";
+  const TOKEN_KEY = "nexbodh_session_token";
   const FIXED_TIMEOUT_SECS = 120; // Backend enforces 2-minute inactivity expiry
   const HEARTBEAT_THROTTLE_MS = 25000;
 
@@ -409,8 +409,8 @@
     $("#form-add-score").addEventListener("submit", handleAddScore);
     $("#trajectory-subject-filter").addEventListener("change", renderTrajectory);
     $("#btn-print-report").addEventListener("click", () => window.print());
-    $("#btn-export-csv").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=csv", "edvanta_report.csv"));
-    $("#btn-export-json").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=json", "edvanta_report.json"));
+    $("#btn-export-csv").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=csv", "nexbodh_report.csv"));
+    $("#btn-export-json").addEventListener("click", () => downloadWithAuth("/api/me/export?fmt=json", "nexbodh_report.json"));
 
     const dz = $("#csv-dropzone");
     const fi = $("#csv-file-input");
@@ -503,7 +503,7 @@
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not create account.");
       $("#form-register").reset();
-      finishAuth(data, `Welcome to Edvanta, ${data.student.name}! Take the 6-Q diagnostic to begin.`);
+      finishAuth(data, `Welcome to Nexbodh, ${data.student.name}! Take the 6-Q diagnostic to begin.`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");

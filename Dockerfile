@@ -3,7 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
-    EDVANTA_DB_PATH=/app/data/edvanta.db \
+    NEXBODH_DB_PATH=/app/data/nexbodh.db \
     SESSION_TIMEOUT_MINUTES=2 \
     SEED_DEMO_DATA=true
 

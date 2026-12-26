@@ -1,4 +1,4 @@
-"""Password hashing and fixed server-enforced inactivity session management for Edvanta."""
+"""Password hashing and fixed server-enforced inactivity session management for Nexbodh."""
 
 from __future__ import annotations
 

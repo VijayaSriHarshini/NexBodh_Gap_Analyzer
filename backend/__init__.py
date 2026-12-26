@@ -1,1 +1,1 @@
-"""Edvanta backend package."""
+"""Nexbodh backend package."""

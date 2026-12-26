@@ -1,4 +1,4 @@
-"""Realistic engineering curriculum and ML baseline seed data for Edvanta."""
+"""Realistic engineering curriculum and ML baseline seed data for Nexbodh."""
 
 from __future__ import annotations
 
@@ -184,7 +184,7 @@ STUDENTS_SPEC = [
         {"CS301": (67, 2.2), "CS302": (73, 1.6), "CS303": (62, -1.3), "CS304": (79, 0.9), "MA301": (76, 1.2), "EC301": (74, 0.8)},
     ),
     (
-        "EDVDEMO", "Arjun Patel", "demo@edvanta.app", "IT", 4, 71.0, 80.0,
+        "NXBDEMO", "Arjun Patel", "demo@nexbodh.app", "IT", 4, 71.0, 80.0,
         {"CS301": (61, 0.9), "CS302": (63, -0.6), "CS303": (70, 0.7), "CS304": (49, -2.0), "MA301": (55, -0.8), "EC301": (66, 0.5)},
     ),
     (

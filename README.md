@@ -1,6 +1,6 @@
-# Edvanta — Private Student Learning Gap Analyzer
+# Nexbodh — Private Student Learning Gap Analyzer
 
-**Edvanta** is an open-access, interactive **student-only** learning gap analyzer where every engineering student gets their own **private workspace** — no public profile lists, adaptive diagnostics, live readiness simulation, and **server-enforced inactivity auto-logout** to protect accounts on shared devices.
+**Nexbodh** is an open-access, interactive **student-only** learning gap analyzer where every engineering student gets their own **private workspace** — no public profile lists, adaptive diagnostics, live readiness simulation, and **server-enforced inactivity auto-logout** to protect accounts on shared devices.
 
 ## Key Features
 - **Private Student Accounts (No Public Profile List):** Each student signs up or logs in with their own email & password (`scrypt` salted hash + SQLite sessions). Students only ever see their own scores, study plan, and reports.
@@ -32,7 +32,7 @@ Open `http://localhost:8000`.
 1. Push this folder to a GitHub repository.
 2. Go to [render.com](https://render.com) → **New + → Blueprint** and select the repo.
 3. Render reads `render.yaml`, builds automatically, and gives you a live HTTPS URL.
-   *(Tip: attach a Render Persistent Disk at `/var/data` and set `EDVANTA_DB_PATH=/var/data/edvanta.db` to keep student accounts across redeploys.)*
+   *(Tip: attach a Render Persistent Disk at `/var/data` and set `NEXBODH_DB_PATH=/var/data/nexbodh.db` to keep student accounts across redeploys.)*
 
 ### Option 2: Railway (`railway.json` & `Procfile` included)
 1. Push to GitHub.
@@ -41,9 +41,9 @@ Open `http://localhost:8000`.
 
 ### Option 3: Docker (`Dockerfile` included)
 ```bash
-docker build -t edvanta .
-docker run -p 8000:8000 -v edvanta_data:/app/data edvanta
+docker build -t nexbodh .
+docker run -p 8000:8000 -v nexbodh_data:/app/data nexbodh
 ```
 
 ### Environment Variables
-See `.env.example` for `PORT`, `EDVANTA_DB_PATH`, `SESSION_TIMEOUT_MINUTES`, `SEED_DEMO_DATA`, and `CORS_ORIGINS`.
+See `.env.example` for `PORT`, `NEXBODH_DB_PATH`, `SESSION_TIMEOUT_MINUTES`, `SEED_DEMO_DATA`, and `CORS_ORIGINS`.
