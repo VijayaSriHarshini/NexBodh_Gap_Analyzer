@@ -170,50 +170,163 @@ def extract_text_from_pdf(pdf_bytes: bytes, max_pages: int = 80) -> Tuple[str, i
     return full_text, total_pages, is_scanned
 
 
-def _slice_for_year_sem(text: str, year: Optional[int], sem: Optional[int]) -> Tuple[str, bool]:
-    """When a PDF is a multi-semester booklet, try isolating the requested Year & Sem section."""
-    if not year or not sem or len(text) < 2500:
-        return text, False
+# Heading parsers covering real Indian engineering university formats
+_YEAR_WORDS = {"1": 1, "i": 1, "first": 1, "1st": 1, "2": 2, "ii": 2, "second": 2, "2nd": 2,
+               "3": 3, "iii": 3, "third": 3, "3rd": 3, "4": 4, "iv": 4, "fourth": 4, "4th": 4}
+_SEM_PAIR_WORDS = {"1": 1, "i": 1, "first": 1, "1st": 1, "2": 2, "ii": 2, "second": 2, "2nd": 2}
+_OV_SEM_WORDS = {
+    "1": 1, "i": 1, "first": 1, "1st": 1,
+    "2": 2, "ii": 2, "second": 2, "2nd": 2,
+    "3": 3, "iii": 3, "third": 3, "3rd": 3,
+    "4": 4, "iv": 4, "fourth": 4, "4th": 4,
+    "5": 5, "v": 5, "fifth": 5, "5th": 5,
+    "6": 6, "vi": 6, "sixth": 6, "6th": 6,
+    "7": 7, "vii": 7, "seventh": 7, "7th": 7,
+    "8": 8, "viii": 8, "eighth": 8, "8th": 8,
+}
 
-    overall_sem = (year - 1) * 2 + sem
-    yr_rom = ROMAN_MAP.get(year, str(year))
-    sem_rom = ROMAN_MAP.get(sem, str(sem))
-    ov_rom = ROMAN_MAP.get(overall_sem, str(overall_sem))
+# Dotted TOC leaders like "II Year II Sem ........ 24" or "II-II ....... 15"
+_TOC_LINE_RE = re.compile(r"(?:\.{3,}|_{3,}|…{2,}|\s{4,})\s*\d{1,3}\s*$")
 
-    target_patterns = [
-        rf"(?:year\s*[-:]?\s*(?:{year}|{yr_rom})\b|\b{year}(?:st|nd|rd|th)\s*year|\b{yr_rom}\s*year)[^\n]{{0,24}}(?:sem(?:ester)?\s*[-:]?\s*(?:{sem}|{sem_rom})\b|\b{sem}(?:st|nd)\s*sem|\b{sem_rom}\s*sem\b)",
-        rf"\b(?:{year}|{yr_rom})\s*[-/]\s*(?:{sem}|{sem_rom})\b(?:\s*(?:sem|b\.?\s*tech|semester|course\s+structure))?",
-        rf"\b(?:sem(?:ester)?\s*[-:]?\s*(?:{overall_sem}|{ov_rom})\b|\b(?:{overall_sem})(?:st|nd|rd|th)\s*sem(?:ester)?\b)",
-    ]
-    any_sem_re = re.compile(
-        r"(?:^\s*(?:[IVX]{1,3}|[1-4])\s*(?:year|yr|st\s*year|nd\s*year|rd\s*year|th\s*year)[^\n]{0,30}(?:sem|semester)\b|"
-        r"^\s*(?:[1-4]-[12]|I{1,3}V?\s*-\s*I{1,2})\s*(?:semester|sem|b\.?\s*tech|course\s+structure)?\s*$|"
-        r"^\s*(?:sem(?:ester)?\s*[-:]?\s*(?:[IVX]{1,4}|[1-8]))\s*[-–—:.]?\s*$)",
-        re.IGNORECASE | re.MULTILINE,
-    )
+_YR_TOKEN = r"(?:IV|III|II|I|4th|3rd|2nd|1st|Fourth|Third|Second|First|[1-4])"
+_SM_TOKEN = r"(?:II|I|2nd|1st|Second|First|[1-2])"
+_OV_TOKEN = r"(?:VIII|VII|VI|IV|V|III|II|I|8th|7th|6th|5th|4th|3rd|2nd|1st|Eighth|Seventh|Sixth|Fifth|Fourth|Third|Second|First|[1-8])"
 
-    lines = text.splitlines()
-    start_idx: Optional[int] = None
-    target_res = [re.compile(p, re.IGNORECASE) for p in target_patterns]
-    for i, ln in enumerate(lines):
-        if any(r.search(ln) for r in target_res):
-            if len(ln.strip()) <= 100:
-                start_idx = i
+# 1. "II Year II Sem", "II B.Tech. II Sem.", "B.Tech II Year - II Semester", "Second Year Second Semester"
+_HEAD_YR_SEM_RE = re.compile(
+    rf"(?:^|\b(?:b\.?\s*tech|b\.?\s*e|m\.?\s*tech|course\s+structure|syllabus)\b[^\n]{{0,20}}|\s)"
+    rf"\b({_YR_TOKEN})\.?\s*(?:year|yr|b\.?\s*tech\.?|b\.?\s*e\.?)\.?(?:\s+(?:year|yr|b\.?\s*tech\.?|b\.?\s*e\.?)\.?)?\s*[-–—:,/]?\s*"
+    rf"(?:({_SM_TOKEN})\.?\s*(?:sem(?:ester)?\b\.?)|(?:sem(?:ester)?\b\.?\s*[-–—:]?\s*({_SM_TOKEN})\b))",
+    re.IGNORECASE,
+)
+# 2. "Year: 2, Semester: 2" / "Year - II Sem - II"
+_HEAD_YR_KW_RE = re.compile(
+    rf"\byear\s*[-–—:.]?\s*({_YR_TOKEN})\b[^\n]{{0,20}}\bsem(?:ester)?\s*[-–—:.]?\s*({_SM_TOKEN})\b",
+    re.IGNORECASE,
+)
+# 3. Compact pair: "II-II", "2-2", "II.II", "2/2", "II - 2"
+_HEAD_PAIR_RE = re.compile(
+    rf"^\s*(?:b\.?\s*tech\.?\s*)?(?:course\s+structure\s*(?:for|of)?\s*)?\b({_YR_TOKEN})\s*[-/.]\s*({_SM_TOKEN})\b"
+    rf"(?:\s*(?:sem(?:ester)?\.?|b\.?\s*tech\.?|syllabus|course\s+structure|scheme|cse|ece|eee|it|mech|civil|ai[- ]?ds|csm|csd))?\s*[:\-–—]?\s*$",
+    re.IGNORECASE,
+)
+# 4. Overall semester: "IV Semester", "Semester IV", "Sem-4", "4th Sem"
+_HEAD_OV_SEM_RE = re.compile(
+    rf"^\s*(?:(?:b\.?\s*tech\.?|b\.?\s*e\.?)\s*[-–—]?\s*)?(?:sem(?:ester)?\.?\s*[-–—:.]?\s*({_OV_TOKEN})|({_OV_TOKEN})\s*(?:sem(?:ester)?\.?))\s*(?:syllabus|course\s+structure|scheme)?\s*[:\-–—]?\s*$",
+    re.IGNORECASE,
+)
+
+# Abbreviations whose periods should not be treated as prose sentence endings
+_ABBREV_DOT_RE = re.compile(
+    r"\b(?:b\.?\s*tech|b\.?\s*e|m\.?\s*tech|m\.?\s*e|sem|yr|no|st|nd|rd|th|vol|ch|fig|ed|dr|prof|dept|engg)\.",
+    re.IGNORECASE,
+)
+
+
+def _is_toc_line(line: str) -> bool:
+    if _TOC_LINE_RE.search(line):
+        return True
+    # E.g. "II Year II Sem 24" (ends with standalone page number >= 5 and short)
+    if re.search(r"(?:sem|semester)\.?\s{2,}\d{1,3}\s*$", line, re.IGNORECASE):
+        return True
+    return False
+
+
+def _detect_semester_heading(line: str) -> Optional[Tuple[int, int]]:
+    """Return (year 1..4, sem 1..2) if `line` is a semester section heading (not a TOC entry)."""
+    raw = (line or "").strip()
+    s = re.sub(r"[ \t]+", " ", raw)
+    if not s or len(s) > 105 or _is_toc_line(raw):
+        return None
+    # Skip prose lines or course descriptions that merely mention "2nd year"
+    if _ABBREV_DOT_RE.sub("", s).count(".") >= 2 or len(s.split()) > 14:
+        return None
+    # Skip lines that clearly contain a course code AND title (e.g. "CS401PC ... 2-2")
+    if COURSE_CODE_RE.search(s) and len(s) > 36:
+        return None
+
+    m1 = _HEAD_YR_SEM_RE.search(s)
+    if m1:
+        yr = _YEAR_WORDS.get(m1.group(1).lower())
+        sm_tok = (m1.group(2) or m1.group(3) or "").lower()
+        sm = _SEM_PAIR_WORDS.get(sm_tok)
+        if yr and sm:
+            return (yr, sm)
+
+    m2 = _HEAD_YR_KW_RE.search(s)
+    if m2:
+        yr = _YEAR_WORDS.get(m2.group(1).lower())
+        sm = _SEM_PAIR_WORDS.get(m2.group(2).lower())
+        if yr and sm:
+            return (yr, sm)
+
+    m3 = _HEAD_PAIR_RE.match(s)
+    if m3:
+        yr = _YEAR_WORDS.get(m3.group(1).lower())
+        sm = _SEM_PAIR_WORDS.get(m3.group(2).lower())
+        if yr and sm:
+            return (yr, sm)
+
+    m4 = _HEAD_OV_SEM_RE.match(s)
+    if m4:
+        ov_tok = (m4.group(1) or m4.group(2) or "").lower()
+        ov = _OV_SEM_WORDS.get(ov_tok)
+        if ov:
+            return (((ov - 1) // 2) + 1, ((ov - 1) % 2) + 1)
+
+    return None
+
+
+def _extract_semester_sections(text: str) -> Dict[str, str]:
+    """Segment a syllabus document into best-scoring text blocks keyed by 'Y-S' (e.g. '2-2').
+
+    Handles Table-of-Contents noise by scoring every candidate block by real course-code
+    and UNIT/MODULE density rather than blindly picking the first heading match.
+    """
+    lines = (text or "").splitlines()
+    markers: List[Tuple[int, str]] = []
+    for idx, ln in enumerate(lines):
+        ys = _detect_semester_heading(ln)
+        if ys:
+            key = f"{ys[0]}-{ys[1]}"
+            # Collapse immediate duplicate repeated headers (e.g. page header repeated within 2 lines)
+            if markers and markers[-1][1] == key and idx - markers[-1][0] <= 2:
+                continue
+            markers.append((idx, key))
+
+    if not markers:
+        return {}
+
+    best_blocks: Dict[str, Tuple[int, str]] = {}
+    for mi, (start_i, key) in enumerate(markers):
+        # Stop at the next DIFFERENT semester marker (allow same-sem page headers inside a block!)
+        end_i = len(lines)
+        for mj in range(mi + 1, len(markers)):
+            if markers[mj][1] != key:
+                end_i = markers[mj][0]
                 break
+        block_lines = lines[start_i:end_i]
+        block_text = "\n".join(block_lines)
 
-    if start_idx is None:
-        return text, False
+        # Score block content density so TOC blocks (0 codes, 0 units) lose to real syllabus blocks!
+        code_hits = sum(1 for bl in block_lines if COURSE_CODE_RE.search(bl) and _looks_like_course_code(COURSE_CODE_RE.search(bl).group(1)))
+        unit_hits = sum(1 for bl in block_lines if UNIT_HEADING_RE.match(bl.strip()))
+        # Skip pure header-only / tiny TOC remnants unless it's the only block for that key
+        score = (code_hits * 10) + (unit_hits * 15) + min(10, len(block_lines) // 5)
+        if code_hits == 0 and unit_hits == 0 and len(block_text.strip()) < 200:
+            score -= 20
 
-    end_idx = len(lines)
-    for j in range(start_idx + 3, len(lines)):
-        if any_sem_re.match(lines[j]) and not any(r.search(lines[j]) for r in target_res):
-            end_idx = j
-            break
+        # Avoid keeping a duplicate later block if an earlier real block has a much higher score
+        prev = best_blocks.get(key)
+        if prev is None or score > prev[0]:
+            best_blocks[key] = (score, block_text)
 
-    sliced = "\n".join(lines[start_idx:end_idx])
-    if len(sliced.strip()) >= 80:
-        return sliced, True
-    return text, False
+    # Return only sections that contain meaningful content (score > 0 or >= 200 chars)
+    return {
+        k: v[1]
+        for k, v in best_blocks.items()
+        if v[0] > 0 or len(v[1].strip()) >= 200
+    }
 
 
 def _split_topic_phrases(text: str) -> List[str]:
@@ -298,7 +411,23 @@ def parse_syllabus_text(
 ) -> Dict[str, Any]:
     """Parse raw syllabus text into structured subjects -> topics."""
     meta = _detect_metadata(text)
-    scoped_text, used_section_slice = _slice_for_year_sem(text, year_of_study, semester)
+    sections_map = _extract_semester_sections(text)
+    target_key = f"{year_of_study}-{semester}" if (year_of_study and semester) else ""
+    scoped_text = text
+    used_section_slice = False
+    matched_section = ""
+    slice_warning = ""
+
+    if target_key and target_key in sections_map:
+        scoped_text = sections_map[target_key]
+        used_section_slice = True
+        matched_section = target_key
+    elif target_key and len(sections_map) >= 2:
+        # Don't pretend Page 1 (1st Year) is the student's requested semester!
+        slice_warning = (
+            f"Could not find a clear Year {year_of_study} · Sem {semester} ({target_key}) section automatically. "
+            "Use the semester buttons below to pick the exact section from your PDF."
+        )
 
     def _run_parse(src_text: str) -> List[Dict[str, Any]]:
         raw_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in (src_text or "").splitlines()]
@@ -464,18 +593,55 @@ def parse_syllabus_text(
             final_subjects.append(s)
         return final_subjects[:MAX_SUBJECTS]
 
-    final_subjects = _run_parse(scoped_text)
-    if not final_subjects and used_section_slice:
-        final_subjects = _run_parse(text)
-        used_section_slice = False
+    # Build per-section parsed results when multiple semesters are present in the PDF
+    detected_sections: List[Dict[str, Any]] = []
+    if len(sections_map) >= 1:
+        for key in sorted(sections_map.keys()):
+            sec_subjects = _run_parse(sections_map[key])
+            if sec_subjects:
+                yr_s, sm_s = key.split("-", 1)
+                detected_sections.append(
+                    {
+                        "key": key,
+                        "year_of_study": int(yr_s),
+                        "semester": int(sm_s),
+                        "label": f"Year {yr_s} · Sem {sm_s} ({key})",
+                        "total_subjects": len(sec_subjects),
+                        "subjects": sec_subjects,
+                    }
+                )
 
-    return {
+    if used_section_slice:
+        final_subjects = next((s["subjects"] for s in detected_sections if s["key"] == matched_section), _run_parse(scoped_text))
+        if not final_subjects:
+            used_section_slice = False
+            matched_section = ""
+            if len(detected_sections) >= 1:
+                slice_warning = (
+                    f"Matched Year {year_of_study} · Sem {semester} heading, but found 0 subjects inside it. "
+                    "Pick another detected semester below or check the extracted preview."
+                )
+                final_subjects = []
+            else:
+                final_subjects = _run_parse(text)
+    elif slice_warning and detected_sections:
+        # Never silently show 1st Year subjects when the student requested e.g. 2nd Year 2nd Sem!
+        final_subjects = []
+    else:
+        final_subjects = _run_parse(scoped_text)
+
+    out: Dict[str, Any] = {
         "subjects": final_subjects,
         "meta": meta,
         "used_section_slice": used_section_slice,
+        "matched_section": matched_section,
+        "detected_sections": detected_sections,
         "total_subjects": len(final_subjects),
         "total_topics": sum(len(s["topics"]) for s in final_subjects),
     }
+    if slice_warning:
+        out["warning"] = slice_warning
+    return out
 
 
 def parse_syllabus_pdf(
@@ -493,6 +659,9 @@ def parse_syllabus_pdf(
             "meta": {"regulation_hint": "", "college_hint": ""},
             "page_count": page_count,
             "is_scanned": True,
+            "used_section_slice": False,
+            "matched_section": "",
+            "detected_sections": [],
             "total_subjects": 0,
             "total_topics": 0,
             "text_preview": preview,
@@ -518,7 +687,7 @@ def parse_syllabus_pdf(
     parsed["is_scanned"] = False
     parsed["extracted_chars"] = len(text)
     parsed["text_preview"] = preview
-    if not parsed["subjects"]:
+    if not parsed["subjects"] and not parsed.get("warning"):
         parsed["warning"] = (
             "We read text from the PDF, but could not automatically detect subject headings. "
             "Check the extracted preview or paste/add your subjects manually below."

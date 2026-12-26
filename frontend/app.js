@@ -234,6 +234,8 @@
     $("#syl-web-college").value = s.college_name || "";
     $("#syl-web-reg").value = s.regulation || "";
     if (s.department) $("#syl-web-dept").value = s.department;
+    $("#syl-pdf-year").value = String(s.year_of_study || 2);
+    $("#syl-pdf-sem").value = String(Math.min(2, Math.max(1, Number(s.semester || 1))));
     $("#syl-web-year").value = String(s.year_of_study || 2);
     $("#syl-web-sem").value = String(Math.min(2, Math.max(1, Number(s.semester || 1))));
     $("#syl-web-affil").value = "";
@@ -778,9 +780,13 @@
       showSylStatus("#syl-pdf-status", "Please choose a valid .pdf syllabus file.", "error");
       return;
     }
-    showSylStatus("#syl-pdf-status", `Privately parsing "${file.name}" in memory…`);
+    const pdfYr = Number($("#syl-pdf-year").value) || 2;
+    const pdfSm = Number($("#syl-pdf-sem").value) || 1;
+    showSylStatus("#syl-pdf-status", `Parsing "${file.name}" for Year ${pdfYr} · Sem ${pdfSm} (${pdfYr}-${pdfSm})…`);
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("year_of_study", String(pdfYr));
+    fd.append("semester", String(pdfSm));
     try {
       const parsed = await api("/api/me/syllabus/parse-pdf", { method: "POST", body: fd });
       if (parsed.warning) {
@@ -796,14 +802,17 @@
         university_name: "",
         regulation: parsed.regulation || state.student?.regulation || "",
         department: parsed.department || state.student?.department || "CSE",
-        year_of_study: parsed.year_of_study || state.student?.year_of_study || 2,
-        semester: parsed.semester || state.student?.semester || 4,
+        year_of_study: parsed.year_of_study || pdfYr,
+        semester: parsed.semester || pdfSm,
         subjects: (parsed.subjects && parsed.subjects.length)
           ? parsed.subjects
-          : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }],
+          : ((parsed.detected_sections && parsed.detected_sections.length) ? [] : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }]),
+        detected_sections: parsed.detected_sections || [],
+        matched_section: parsed.matched_section || "",
         text_preview: parsed.text_preview || "",
         has_warning: Boolean(parsed.warning),
-        summary_note: `Source: PDF (${file.name}) · ${parsed.page_count || 1} page(s).${parsed.used_section_slice ? " Filtered to your selected Year & Sem." : ""}${parsed.warning ? " " + parsed.warning : ""}`,
+        warning_text: parsed.warning || "",
+        summary_note: `Source: PDF (${file.name}) · ${parsed.page_count || 1} page(s).${parsed.used_section_slice ? ` Filtered to Year ${parsed.year_of_study} · Sem ${parsed.semester} (${parsed.matched_section}).` : ""}`,
       });
     } catch (err) {
       showSylStatus("#syl-pdf-status", err.message, "error");
@@ -822,7 +831,7 @@
       const parsed = await api("/api/me/syllabus/parse-text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: raw, default_subject_name: "Course Syllabus" }),
+        body: JSON.stringify({ text: raw, default_subject_name: "Course Syllabus", year_of_study: Number($("#syl-pdf-year").value) || 2, semester: Number($("#syl-pdf-sem").value) || 1 }),
       });
       openSyllabusConfirm({
         source_type: "manual",
@@ -837,7 +846,11 @@
         subjects: (parsed.subjects && parsed.subjects.length)
           ? parsed.subjects
           : [{ code: "SUB101", name: "", credits: 4, topics: [{ name: "Unit 1: Core Concepts", difficulty_level: 1 }] }],
-        summary_note: `Parsed privately from pasted text (${parsed.total_subjects} subjects found).`,
+        detected_sections: parsed.detected_sections || [],
+        matched_section: parsed.matched_section || "",
+        has_warning: Boolean(parsed.warning),
+        warning_text: parsed.warning || "",
+        summary_note: `Parsed from pasted text (${parsed.total_subjects} subjects shown).${parsed.used_section_slice ? ` Filtered to ${parsed.matched_section}.` : ""}`,
       });
     } catch (err) {
       showSylStatus("#syl-pdf-status", err.message, "error");
@@ -965,6 +978,42 @@
     $("#cfm-year").value = String(draft.year_of_study || 2);
     $("#cfm-sem").value = String(Math.min(2, Math.max(1, Number(draft.semester || 1))));
     $("#cfm-source-summary").textContent = draft.summary_note || "Your account and scores always stay private.";
+    const warnNote = $("#cfm-warn-note");
+    if (draft.warning_text) {
+      warnNote.textContent = draft.warning_text;
+      warnNote.classList.remove("hidden");
+    } else {
+      warnNote.textContent = "";
+      warnNote.classList.add("hidden");
+    }
+    const secBar = $("#cfm-detected-sections");
+    const secPills = $("#cfm-sec-pills");
+    const detSecs = draft.detected_sections || [];
+    if (detSecs.length > 0) {
+      secPills.innerHTML = detSecs.map((sec) => `<button type="button" class="sec-pill${sec.key === draft.matched_section ? " active" : ""}" data-key="${esc(sec.key)}">${esc(sec.label)} · ${sec.total_subjects} subj</button>`).join("");
+      secBar.classList.remove("hidden");
+      secPills.querySelectorAll(".sec-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+          const chosen = detSecs.find((x) => x.key === pill.dataset.key);
+          if (!chosen) return;
+          $("#cfm-year").value = String(chosen.year_of_study);
+          $("#cfm-sem").value = String(chosen.semester);
+          state.syllabusDraft.subjects = (chosen.subjects || []).map((s) => ({
+            code: s.code || "",
+            name: s.name || "",
+            credits: Number(s.credits || 4),
+            topics: (s.topics || []).map((t) => ({ name: typeof t === "string" ? t : (t.name || ""), difficulty_level: Number(t.difficulty_level || 2), prerequisites: t.prerequisites || "", key_concepts: t.key_concepts || "" })),
+          }));
+          secPills.querySelectorAll(".sec-pill").forEach((x) => x.classList.toggle("active", x === pill));
+          warnNote.classList.add("hidden");
+          renderDraftSubjectsList();
+          updateConfirmButtonState();
+        });
+      });
+    } else {
+      secPills.innerHTML = "";
+      secBar.classList.add("hidden");
+    }
     const prevDetails = $("#cfm-preview-details");
     const rawPre = $("#cfm-raw-preview");
     if (draft.text_preview) {

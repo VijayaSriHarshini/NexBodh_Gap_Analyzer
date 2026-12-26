@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -137,6 +137,8 @@ class SyllabusLookupRequest(BaseModel):
 class SyllabusTextRequest(BaseModel):
     text: str = Field(..., min_length=20, max_length=120000)
     default_subject_name: str = Field(default="Custom Syllabus", max_length=100)
+    year_of_study: Optional[int] = Field(default=None, ge=1, le=4)
+    semester: Optional[int] = Field(default=None, ge=1, le=2)
 
 
 class SyllabusConfirmRequest(BaseModel):
@@ -551,9 +553,11 @@ def delete_my_account(
 @app.post("/api/me/syllabus/parse-pdf")
 async def parse_my_syllabus_pdf(
     file: UploadFile = File(...),
+    year_of_study: Optional[int] = Form(default=None),
+    semester: Optional[int] = Form(default=None),
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
-    """Parse an uploaded syllabus PDF strictly in memory for the signed-in student (never shared)."""
+    """Parse an uploaded syllabus PDF strictly in memory for the signed-in student."""
     filename = file.filename or "syllabus.pdf"
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Please upload a valid .pdf syllabus file.")
@@ -563,12 +567,15 @@ async def parse_my_syllabus_pdf(
     if len(pdf_bytes) > MAX_SYLLABUS_PDF_BYTES:
         raise HTTPException(status_code=400, detail="Syllabus PDF must be 10 MB or smaller.")
 
+    req_year = year_of_study if year_of_study in (1, 2, 3, 4) else int(auth["student"].get("year_of_study") or 2)
+    req_sem = semester if semester in (1, 2) else min(2, max(1, int(auth["student"].get("semester") or 1)))
+
     try:
         parsed = parse_syllabus_pdf(
             pdf_bytes,
             filename=filename,
-            year_of_study=auth["student"].get("year_of_study"),
-            semester=auth["student"].get("semester"),
+            year_of_study=req_year,
+            semester=req_sem,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -581,8 +588,8 @@ async def parse_my_syllabus_pdf(
     parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
-    parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
-    parsed["semester"] = min(2, max(1, int(auth["student"].get("semester") or 1)))
+    parsed["year_of_study"] = req_year
+    parsed["semester"] = req_sem
     parsed["private"] = True
     return parsed
 
@@ -593,11 +600,13 @@ def parse_my_syllabus_text(
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
     """Parse pasted syllabus text into an editable draft."""
+    req_year = payload.year_of_study if payload.year_of_study in (1, 2, 3, 4) else int(auth["student"].get("year_of_study") or 2)
+    req_sem = payload.semester if payload.semester in (1, 2) else min(2, max(1, int(auth["student"].get("semester") or 1)))
     parsed = parse_syllabus_text(
         payload.text,
         default_subject_name=payload.default_subject_name,
-        year_of_study=auth["student"].get("year_of_study"),
-        semester=auth["student"].get("semester"),
+        year_of_study=req_year,
+        semester=req_sem,
     )
     parsed["source_type"] = "manual"
     parsed["source_filename"] = ""
@@ -605,8 +614,8 @@ def parse_my_syllabus_text(
     parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
-    parsed["year_of_study"] = auth["student"].get("year_of_study", 2)
-    parsed["semester"] = min(2, max(1, int(auth["student"].get("semester") or 1)))
+    parsed["year_of_study"] = req_year
+    parsed["semester"] = req_sem
     parsed["private"] = True
     return parsed
 

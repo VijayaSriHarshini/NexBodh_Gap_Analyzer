@@ -1348,5 +1348,50 @@ select.input, .select-compact { padding-right: 28px; text-overflow: ellipsis; ov
   margin: 8px 0 0;
   line-height: 1.45;
 }
+.detected-sec-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #F4F8F7;
+  border: 1px solid #C5DDD8;
+  margin-bottom: 14px;
+}
+.detected-sec-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sec-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.14s ease;
+}
+.sec-pill:hover {
+  border-color: #0D5C54;
+}
+.sec-pill.active {
+  background: #0D5C54;
+  border-color: #0D5C54;
+  color: #fff;
+}
+.cfm-warn-note {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #FFF9EB;
+  border: 1px solid #EED5A4;
+  color: #7A4F01;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 
 

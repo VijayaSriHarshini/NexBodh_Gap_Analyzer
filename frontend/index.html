@@ -191,6 +191,22 @@
 
         <!-- Option 1 Panel: PDF Upload -->
         <div id="syl-panel-pdf" class="syl-panel">
+          <div class="form-row-2" style="margin-bottom:12px;">
+            <div class="form-field">
+              <label for="syl-pdf-year" class="field-label">Extract for Year *</label>
+              <select id="syl-pdf-year" class="input">
+                <option value="1">Year 1</option><option value="2">Year 2</option>
+                <option value="3">Year 3</option><option value="4">Year 4</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="syl-pdf-sem" class="field-label">Extract for Semester *</label>
+              <select id="syl-pdf-sem" class="input">
+                <option value="1">Sem 1</option>
+                <option value="2">Sem 2</option>
+              </select>
+            </div>
+          </div>
           <div id="syl-pdf-dropzone" class="dropzone">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
             <div style="font-weight:700;margin-top:6px;">Drop your syllabus PDF here or browse</div>
@@ -320,10 +336,16 @@
             </div>
           </div>
           <div id="cfm-source-summary" class="muted-xs"></div>
+          <div id="cfm-warn-note" class="cfm-warn-note hidden"></div>
           <details id="cfm-preview-details" class="syl-preview-details hidden">
             <summary>Inspect raw text extracted from PDF</summary>
             <pre id="cfm-raw-preview" class="syl-raw-pre"></pre>
           </details>
+        </div>
+
+        <div id="cfm-detected-sections" class="detected-sec-bar hidden">
+          <div style="font-weight:700;font-size:13px;">Detected semesters in this PDF — click to switch:</div>
+          <div id="cfm-sec-pills" class="detected-sec-pills"></div>
         </div>
 
         <div class="syl-subjects-header">
