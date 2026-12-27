@@ -2,7 +2,7 @@
 
 (function () {
   const TOKEN_KEY = "nexbodh_session_token";
-  const FIXED_TIMEOUT_SECS = 120; // Backend enforces 2-minute inactivity expiry
+  const FIXED_TIMEOUT_SECS = 600; // Backend enforces 10-minute inactivity expiry
   const HEARTBEAT_THROTTLE_MS = 25000;
 
   const state = {
@@ -1198,7 +1198,7 @@
       showWorkspace();
       switchView("analyzer");
       renderAllActiveViews();
-      toast("Ready! You can upload your private syllabus anytime in Account & Goals.");
+      toast("Ready! You can upload your private syllabus anytime in Profile Settings.");
     } catch (err) {
       toast(err.message, true);
     }
@@ -1255,7 +1255,7 @@
       renderAccountChrome();
       renderAllActiveViews();
       $("#settings-backdrop").classList.add("hidden");
-      toast("Account & goals updated!");
+      toast("Profile settings updated!");
     } catch (err) {
       toast(err.message, true);
     }

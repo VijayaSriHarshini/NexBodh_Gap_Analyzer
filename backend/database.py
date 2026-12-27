@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS students (
     syllabus_confirmed INTEGER NOT NULL DEFAULT 0,
     attendance_pct REAL NOT NULL DEFAULT 80.0,
     target_score REAL NOT NULL DEFAULT 80.0,
-    timeout_minutes INTEGER NOT NULL DEFAULT 2,
+    timeout_minutes INTEGER NOT NULL DEFAULT 10,
     is_demo INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -249,6 +249,18 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+    email TEXT PRIMARY KEY,
+    otp_salt TEXT NOT NULL,
+    otp_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at REAL NOT NULL,
+    verified INTEGER NOT NULL DEFAULT 0,
+    reset_token TEXT NOT NULL DEFAULT '',
+    reset_expires_at REAL NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_quiz_student ON quiz_scores(student_id);
 CREATE INDEX IF NOT EXISTS idx_quiz_subject ON quiz_scores(subject_id);
 CREATE INDEX IF NOT EXISTS idx_quiz_topic ON quiz_scores(topic_id);
@@ -272,7 +284,7 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     migrations = [
         ("password_hash", "ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),
         ("program", "ALTER TABLE students ADD COLUMN program TEXT NOT NULL DEFAULT 'B.Tech'"),
-        ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 2"),
+        ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 10"),
         ("is_demo", "ALTER TABLE students ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"),
         ("year_of_study", "ALTER TABLE students ADD COLUMN year_of_study INTEGER NOT NULL DEFAULT 2"),
         ("college_name", "ALTER TABLE students ADD COLUMN college_name TEXT NOT NULL DEFAULT ''"),

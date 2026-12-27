@@ -1715,3 +1715,42 @@ select.input, .select-compact { padding-right: 28px; text-overflow: ellipsis; ov
   padding: 7px 14px;
   font-size: 13px;
 }
+
+/* Forgot Password Email OTP Panel */
+.forgot-link-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #0d5c54;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+.fp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.fp-step-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #edf7f5;
+  color: #0d5c54;
+  border: 1px solid #b8e0d8;
+}
+.fp-otp-input {
+  text-align: center;
+  letter-spacing: 8px;
+  font-size: 20px;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

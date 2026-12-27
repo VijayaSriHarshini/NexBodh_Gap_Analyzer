@@ -32,7 +32,7 @@ from .auth import (
     sanitize_student,
     verify_password,
 )
-from . import activity, courses, firestore_sync, gemini_client, youtube_lectures
+from . import activity, courses, email_otp, firestore_sync, gemini_client, youtube_lectures
 from .database import db_session, init_db
 from .ml_engine import ml_engine
 from .question_generator import generate_practice_quiz
@@ -102,6 +102,22 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=2, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordEmailRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+
+
+class ForgotPasswordVerifyRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=120)
+    reset_token: str = Field(..., min_length=16, max_length=128)
+    new_password: str = Field(..., min_length=6, max_length=128)
+    confirm_password: str = Field(..., min_length=6, max_length=128)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -241,6 +257,7 @@ def health() -> Dict[str, Any]:
         "session_timeout_minutes": SESSION_TIMEOUT_MINUTES,
         "ai_configured": gemini_client.is_configured(),
         "ai_model": gemini_client.get_model_name(),
+        "otp_configured": email_otp.is_smtp_configured(),
         "persistent_storage": firestore_sync.get_status(),
         "model_trained_at": bundle.trained_at,
     }
@@ -538,6 +555,127 @@ def login_student(payload: LoginRequest) -> Dict[str, Any]:
         "session": {k: v for k, v in session_bundle.items() if k != "token"},
         "report": report,
     }
+
+
+@app.post("/api/auth/forgot-password/send-otp")
+def forgot_password_send_otp(payload: ForgotPasswordEmailRequest) -> Dict[str, Any]:
+    """Send a 6-digit password reset OTP to the registered email via SMTP TLS."""
+    clean_email = payload.email.strip().lower()
+    if "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Please enter a valid registered email address.")
+    if not email_otp.is_smtp_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email OTP service is not configured on the server yet. Please configure SMTP_USER and SMTP_PASS.",
+        )
+
+    with db_session() as conn:
+        row = conn.execute("SELECT id, name, email FROM students WHERE LOWER(email) = ?", (clean_email,)).fetchone()
+    if not row:
+        if firestore_sync.hydrate_user_by_email(clean_email):
+            with db_session() as conn:
+                row = conn.execute("SELECT id, name, email FROM students WHERE LOWER(email) = ?", (clean_email,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="No account found with this registered email address.")
+
+    import secrets as _secrets
+    import time as _time
+    now = _time.time()
+    otp = email_otp.generate_otp()
+    salt = _secrets.token_hex(16)
+    otp_hash = email_otp.hash_otp(clean_email, otp, salt)
+
+    # Send email BEFORE saving so failed delivery never overwrites an existing working OTP
+    email_otp.send_otp_email(row["email"], otp, row["name"])
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO password_reset_otps (
+                email, otp_salt, otp_hash, attempts, expires_at, verified, reset_token, reset_expires_at, created_at
+            ) VALUES (?, ?, ?, 0, ?, 0, '', 0, ?)
+            """,
+            (clean_email, salt, otp_hash, now + email_otp.OTP_TTL_SECONDS, now),
+        )
+    activity.log_activity(int(row["id"]), "otp_sent", "Requested password reset OTP via email", user_email=row["email"], user_name=row["name"])
+    return {"sent": True, "expires_in_minutes": 10, "message": f"A 6-digit OTP has been sent to {clean_email}."}
+
+
+@app.post("/api/auth/forgot-password/verify-otp")
+def forgot_password_verify_otp(payload: ForgotPasswordVerifyRequest) -> Dict[str, Any]:
+    """Verify the 6-digit email OTP and issue a short-lived single-use reset token."""
+    import secrets as _secrets
+    import time as _time
+    clean_email = payload.email.strip().lower()
+    clean_otp = "".join(ch for ch in payload.otp if ch.isdigit())
+    if len(clean_otp) != 6:
+        raise HTTPException(status_code=400, detail="Please enter the 6-digit OTP code.")
+
+    now = _time.time()
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM password_reset_otps WHERE email = ?", (clean_email,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=400, detail="No active OTP found for this email. Please request a new OTP.")
+        if now >= float(row["expires_at"]):
+            conn.execute("DELETE FROM password_reset_otps WHERE email = ?", (clean_email,))
+            raise HTTPException(status_code=400, detail="This OTP has expired. Please request a new OTP.")
+        if int(row["attempts"]) >= email_otp.MAX_OTP_ATTEMPTS:
+            conn.execute("DELETE FROM password_reset_otps WHERE email = ?", (clean_email,))
+            raise HTTPException(status_code=429, detail="Too many wrong OTP attempts. Please request a new OTP.")
+
+        if not email_otp.verify_otp_hash(clean_email, clean_otp, row["otp_salt"], row["otp_hash"]):
+            new_attempts = int(row["attempts"]) + 1
+            if new_attempts >= email_otp.MAX_OTP_ATTEMPTS:
+                conn.execute("DELETE FROM password_reset_otps WHERE email = ?", (clean_email,))
+                raise HTTPException(status_code=429, detail="Too many wrong OTP attempts. Please request a new OTP.")
+            conn.execute("UPDATE password_reset_otps SET attempts = ? WHERE email = ?", (new_attempts, clean_email))
+            rem = email_otp.MAX_OTP_ATTEMPTS - new_attempts
+            raise HTTPException(status_code=400, detail=f"Invalid OTP. {rem} attempt(s) remaining.")
+
+        reset_token = _secrets.token_urlsafe(32)
+        conn.execute(
+            "UPDATE password_reset_otps SET verified = 1, reset_token = ?, reset_expires_at = ? WHERE email = ?",
+            (reset_token, now + email_otp.RESET_TOKEN_TTL_SECONDS, clean_email),
+        )
+    return {"verified": True, "reset_token": reset_token, "message": "OTP verified! You can now set a new password."}
+
+
+@app.post("/api/auth/forgot-password/reset")
+def forgot_password_reset(payload: ForgotPasswordResetRequest) -> Dict[str, Any]:
+    """Reset the user's password only after valid OTP verification."""
+    import hmac as _hmac
+    import time as _time
+    clean_email = payload.email.strip().lower()
+    if payload.new_password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match. Please re-enter carefully.")
+
+    now = _time.time()
+    with db_session() as conn:
+        otp_row = conn.execute("SELECT * FROM password_reset_otps WHERE email = ?", (clean_email,)).fetchone()
+        if not otp_row or not int(otp_row["verified"]) or not otp_row["reset_token"]:
+            raise HTTPException(status_code=403, detail="Please verify the OTP sent to your email before changing your password.")
+        if now >= float(otp_row["reset_expires_at"]):
+            conn.execute("DELETE FROM password_reset_otps WHERE email = ?", (clean_email,))
+            raise HTTPException(status_code=400, detail="Password reset session expired. Please request a new OTP.")
+        if not _hmac.compare_digest(otp_row["reset_token"], payload.reset_token):
+            raise HTTPException(status_code=403, detail="Invalid password reset token.")
+
+        st_row = conn.execute("SELECT id, name, email FROM students WHERE LOWER(email) = ?", (clean_email,)).fetchone()
+        if not st_row:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        sid = int(st_row["id"])
+        new_hash = hash_password(payload.new_password)
+        conn.execute("UPDATE students SET password_hash = ? WHERE id = ?", (new_hash, sid))
+        # Revoke all existing sessions for security
+        tok_rows = conn.execute("SELECT token FROM sessions WHERE student_id = ?", (sid,)).fetchall()
+        conn.execute("DELETE FROM sessions WHERE student_id = ?", (sid,))
+        conn.execute("DELETE FROM password_reset_otps WHERE email = ?", (clean_email,))
+
+    for tr in tok_rows:
+        firestore_sync.delete_session(tr["token"])
+    firestore_sync.sync_student(sid)
+    activity.log_activity(sid, "password_reset", "Password reset successfully after Email OTP verification", user_email=st_row["email"], user_name=st_row["name"])
+    return {"reset": True, "message": "Password changed successfully! Please sign in with your new password."}
 
 
 @app.get("/api/auth/me")

@@ -581,8 +581,171 @@
   // -------------------------------------------------------------------
   // Wire listeners + Public hook API called from app.js
   // -------------------------------------------------------------------
+  // -------------------------------------------------------------------
+  // 6. Forgot Password (3-step Email OTP verification)
+  // -------------------------------------------------------------------
+  function initForgotPassword() {
+    const panel = $("#forgot-password-panel");
+    const loginForm = $("#form-login");
+    const regForm = $("#form-register");
+    const fSend = $("#form-fp-send");
+    const fVerify = $("#form-fp-verify");
+    const fReset = $("#form-fp-reset");
+    const errBox = $("#fp-error");
+    const msgBox = $("#fp-msg");
+    const badge = $("#fp-step-badge");
+    if (!panel || !loginForm) return;
+
+    let fpEmail = "";
+    let fpResetToken = "";
+
+    const setErr = (txt) => {
+      if (!errBox) return;
+      errBox.textContent = txt || "";
+      errBox.classList.toggle("hidden", !txt);
+    };
+    const setMsg = (txt) => {
+      if (!msgBox) return;
+      msgBox.textContent = txt || "";
+      msgBox.classList.toggle("hidden", !txt);
+    };
+    const showStep = (step) => {
+      setErr("");
+      fSend?.classList.toggle("hidden", step !== 1);
+      fVerify?.classList.toggle("hidden", step !== 2);
+      fReset?.classList.toggle("hidden", step !== 3);
+      if (badge) badge.textContent = `Step ${step} of 3`;
+    };
+    const openPanel = () => {
+      loginForm.classList.add("hidden");
+      regForm?.classList.add("hidden");
+      panel.classList.remove("hidden");
+      setMsg("");
+      const typed = ($("#login-email")?.value || "").trim();
+      if (typed && typed.includes("@") && $("#fp-email")) $("#fp-email").value = typed;
+      showStep(1);
+    };
+    const closePanel = () => {
+      panel.classList.add("hidden");
+      loginForm.classList.remove("hidden");
+      setErr("");
+      setMsg("");
+      fpResetToken = "";
+    };
+
+    const parseJson = async (res) => {
+      const t = await res.text();
+      try { return t ? JSON.parse(t) : {}; } catch (_) { return { detail: t || "Request failed." }; }
+    };
+
+    async function sendOtp(email) {
+      const btn = $("#btn-fp-send");
+      if (btn) { btn.disabled = true; btn.textContent = "Sending OTP…"; }
+      setErr(""); setMsg("");
+      try {
+        const res = await fetch("/api/auth/forgot-password/send-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await parseJson(res);
+        if (!res.ok) throw new Error(data.detail || "Could not send OTP.");
+        fpEmail = email;
+        $("#fp-sent-hint").textContent = `We sent a 6-digit OTP to ${email}. It expires in 10 minutes.`;
+        setMsg(data.message || "OTP sent! Check your inbox (and spam folder).");
+        showStep(2);
+      } catch (err) {
+        setErr(err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Send OTP to Email →"; }
+      }
+    }
+
+    $("#btn-forgot-pw")?.addEventListener("click", openPanel);
+    $("#btn-forgot-back")?.addEventListener("click", closePanel);
+    $("#auth-tab-login")?.addEventListener("click", () => panel.classList.add("hidden"));
+    $("#auth-tab-register")?.addEventListener("click", () => panel.classList.add("hidden"));
+
+    fSend?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = ($("#fp-email")?.value || "").trim().toLowerCase();
+      if (!email) return;
+      await sendOtp(email);
+    });
+
+    $("#btn-fp-resend")?.addEventListener("click", async () => {
+      if (!fpEmail) return;
+      await sendOtp(fpEmail);
+    });
+
+    fVerify?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const otp = ($("#fp-otp")?.value || "").replace(/\D/g, "");
+      const btn = $("#btn-fp-verify");
+      if (btn) { btn.disabled = true; btn.textContent = "Verifying…"; }
+      setErr(""); setMsg("");
+      try {
+        const res = await fetch("/api/auth/forgot-password/verify-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: fpEmail, otp }),
+        });
+        const data = await parseJson(res);
+        if (!res.ok) throw new Error(data.detail || "Invalid OTP.");
+        fpResetToken = data.reset_token;
+        setMsg("OTP verified! Set your new password below.");
+        showStep(3);
+      } catch (err) {
+        setErr(err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Verify OTP →"; }
+      }
+    });
+
+    fReset?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const newPw = $("#fp-new-pw")?.value || "";
+      const confirmPw = $("#fp-confirm-pw")?.value || "";
+      if (newPw !== confirmPw) {
+        setErr("Passwords do not match. Please re-enter carefully.");
+        return;
+      }
+      const btn = $("#btn-fp-reset");
+      if (btn) { btn.disabled = true; btn.textContent = "Updating…"; }
+      setErr(""); setMsg("");
+      try {
+        const res = await fetch("/api/auth/forgot-password/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: fpEmail,
+            reset_token: fpResetToken,
+            new_password: newPw,
+            confirm_password: confirmPw,
+          }),
+        });
+        const data = await parseJson(res);
+        if (!res.ok) throw new Error(data.detail || "Could not reset password.");
+        fSend?.reset(); fVerify?.reset(); fReset?.reset();
+        closePanel();
+        if ($("#login-email")) $("#login-email").value = fpEmail;
+        const banner = $("#auth-timeout-banner");
+        if (banner) {
+          banner.textContent = "Password changed successfully! Sign in with your new password.";
+          banner.classList.remove("hidden");
+        }
+        toast("Password updated! Sign in now.");
+      } catch (err) {
+        setErr(err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Update Password →"; }
+      }
+    });
+  }
+
   function initV4() {
     loadCourseCatalog();
+    initForgotPassword();
 
     $("#top-streak-pill")?.addEventListener("click", () => bridge().switchView?.("progress"));
     $("#notes-pdf-btn")?.addEventListener("click", () => $("#notes-pdf-input")?.click());

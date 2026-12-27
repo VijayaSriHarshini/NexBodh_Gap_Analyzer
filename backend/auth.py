@@ -13,8 +13,8 @@ from fastapi import Header, HTTPException
 
 from .database import db_session
 
-# Fixed 2-minute inactivity auto-logout by default (env-configurable for ops only)
-SESSION_TIMEOUT_MINUTES = max(1, min(60, int(os.environ.get("SESSION_TIMEOUT_MINUTES", "2"))))
+# Fixed 10-minute inactivity auto-logout by default (env-configurable for ops only)
+SESSION_TIMEOUT_MINUTES = max(1, min(120, int(os.environ.get("SESSION_TIMEOUT_MINUTES", "10"))))
 SESSION_TIMEOUT_SECONDS = SESSION_TIMEOUT_MINUTES * 60
 
 # Admin allowlist controlled by env var (comma-separated emails)

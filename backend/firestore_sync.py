@@ -318,7 +318,7 @@ def _export_student_snapshot(student_id: int) -> Optional[Dict[str, Any]]:
             "syllabus_confirmed": int(bool(st.get("syllabus_confirmed"))),
             "attendance_pct": float(st["attendance_pct"]),
             "target_score": float(st["target_score"]),
-            "timeout_minutes": int(st.get("timeout_minutes") or 2),
+            "timeout_minutes": int(st.get("timeout_minutes") or 10),
             "created_at": st.get("created_at") or "",
         },
         "syllabus": syllabus_meta,
@@ -364,7 +364,7 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
                     int(st.get("year_of_study") or 2), int(st["semester"]),
                     st.get("college_name") or "", st.get("regulation") or "",
                     int(bool(st.get("syllabus_confirmed"))), float(st.get("attendance_pct", 80.0)),
-                    float(st.get("target_score", 82.0)), int(st.get("timeout_minutes") or 2), sid,
+                    float(st.get("target_score", 82.0)), int(st.get("timeout_minutes") or 10), sid,
                 ),
             )
             # Clear child rows so snapshot is the authoritative state
@@ -396,7 +396,7 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
                     int(st.get("year_of_study") or 2), int(st["semester"]),
                     st.get("college_name") or "", st.get("regulation") or "",
                     int(bool(st.get("syllabus_confirmed"))), float(st.get("attendance_pct", 80.0)),
-                    float(st.get("target_score", 82.0)), int(st.get("timeout_minutes") or 2),
+                    float(st.get("target_score", 82.0)), int(st.get("timeout_minutes") or 10),
                     st.get("created_at") or "",
                 ),
             )
@@ -944,7 +944,7 @@ def restore_session_if_valid(token: str) -> bool:
             sid = int(row["id"])
         created_at = float((fields.get("created_at") or {}).get("doubleValue") or time.time())
         last_activity_at = float((fields.get("last_activity_at") or {}).get("doubleValue") or time.time())
-        timeout_seconds = int((fields.get("timeout_seconds") or {}).get("integerValue") or 120)
+        timeout_seconds = int((fields.get("timeout_seconds") or {}).get("integerValue") or 600)
         with db_session() as conn:
             conn.execute(
                 """
