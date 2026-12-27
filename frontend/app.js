@@ -1074,7 +1074,12 @@
       return;
     }
     list.innerHTML = subjs.map((s, idx) => {
-      const topicStr = (s.topics || []).map((t) => t.name).filter(Boolean).join(", ");
+      const topicsList = (s.topics || []).filter((t) => t && t.name);
+      const topicStr = topicsList.map((t) => t.name).join(", ");
+      const ytPills = topicsList.map((t) => {
+        const ytUrl = t.youtube_url || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${t.name} ${s.name || s.code} lecture tutorial`)}`;
+        return `<a href="${esc(ytUrl)}" target="_blank" rel="noopener noreferrer" class="btn-yt" title="Watch YouTube lecture for ${esc(t.name)}">▶ ${esc(t.name.length > 34 ? t.name.slice(0, 32) + "…" : t.name)}</a>`;
+      }).join("");
       return `
         <div class="cfm-subject-card" data-idx="${idx}">
           <div class="cfm-subject-top">
@@ -1083,6 +1088,7 @@
             <button type="button" class="btn btn-ghost btn-sm danger-text cfm-remove-subj" data-idx="${idx}" aria-label="Remove subject">Remove</button>
           </div>
           <input type="text" class="input cfm-topics-input" value="${esc(topicStr)}" placeholder="Topics / Units (comma-separated, e.g. Processes, CPU Scheduling, Deadlocks)" />
+          ${ytPills ? `<div class="cfm-yt-links">${ytPills}</div>` : ""}
         </div>
       `;
     }).join("");
@@ -1513,7 +1519,12 @@
         <div style="font-size:13px;color:#46545D;"><strong>Key Concepts:</strong> ${esc(t.key_concepts)}</div>
       </div>
 
-      ${matchedRes ? `
+      <div class="drawer-section">
+        <div class="field-label">YouTube Lecture</div>
+        <a href="${esc(t.youtube_url || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${t.topic_name} ${t.subject_name} lecture tutorial`)}`)}" target="_blank" rel="noopener noreferrer" class="btn-yt btn-yt-lg">▶ Watch YouTube Lecture ↗</a>
+      </div>
+
+      ${matchedRes && matchedRes.provider !== "YouTube" ? `
       <div class="drawer-section">
         <div class="field-label">Top Matched Free Resource</div>
         <div style="font-weight:700;font-size:14px;">${esc(matchedRes.title)}</div>
@@ -1816,6 +1827,7 @@
         <div style="flex:1;">
           <div class="check-title">${esc(p.subject_short)}: ${esc(p.topic_name)}</div>
           <div class="check-desc">${esc(p.action)} <span class="mono">(~${p.estimated_mins} min)</span></div>
+          ${p.youtube_url ? `<div style="margin-top:6px;"><a href="${esc(p.youtube_url)}" target="_blank" rel="noopener noreferrer" class="btn-yt">▶ YouTube Lecture ↗</a></div>` : ""}
         </div>
       </div>`
       )
@@ -1892,12 +1904,12 @@
             <div class="resource-reason">${esc(res.reason)}</div>
             <div class="resource-actions">
               ${res.is_external_search
-                ? `<span class="muted-xs">Free external study search</span>`
+                ? `<span class="muted-xs">Free YouTube lecture search</span>`
                 : `<div style="display:flex;gap:6px;">
                      <button class="btn btn-sm ${saved ? "btn-primary" : "btn-secondary"} btn-res-stat" data-rid="${res.id}" data-stat="${saved ? "" : "bookmarked"}">${saved ? "Saved" : "Save"}</button>
                      <button class="btn btn-sm ${done ? "btn-primary" : "btn-ghost"} btn-res-stat" data-rid="${res.id}" data-stat="${done ? "" : "completed"}">${done ? "✓ Done" : "Done"}</button>
                    </div>`}
-              <a href="${esc(res.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">Open ↗</a>
+              <a href="${esc(res.url)}" target="_blank" rel="noopener noreferrer" class="${res.provider === "YouTube" ? "btn-yt" : "btn btn-sm btn-secondary"}">${res.provider === "YouTube" ? "▶ YouTube ↗" : "Open ↗"}</a>
             </div>
           </article>`;
       })

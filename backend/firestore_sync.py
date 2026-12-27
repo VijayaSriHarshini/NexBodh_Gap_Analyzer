@@ -462,6 +462,9 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
                     if t_row:
                         custom_map[(cs["code"].upper(), tp["name"].lower())] = (sub_id, int(t_row["id"]))
 
+            from . import youtube_lectures
+            youtube_lectures.populate_syllabus_resources(conn, new_syl_id, sm.get("program") or st.get("program") or "")
+
         # Lookup built-in default subjects/topics map
         default_subjs = {
             r["code"].upper(): int(r["id"])

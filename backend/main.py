@@ -32,7 +32,7 @@ from .auth import (
     sanitize_student,
     verify_password,
 )
-from . import activity, courses, firestore_sync, gemini_client
+from . import activity, courses, firestore_sync, gemini_client, youtube_lectures
 from .database import db_session, init_db
 from .ml_engine import ml_engine
 from .question_generator import generate_practice_quiz
@@ -51,6 +51,10 @@ async def lifespan(_app: FastAPI):
     init_db()
     seed_database(force=False)
     firestore_sync.hydrate_all_from_firestore()
+    # Ensure every existing uploaded syllabus has YouTube lecture resources for all topics
+    with db_session() as conn:
+        for sr in conn.execute("SELECT id, COALESCE(program, 'B.Tech') AS program FROM syllabi").fetchall():
+            youtube_lectures.populate_syllabus_resources(conn, int(sr["id"]), str(sr["program"] or ""))
     cleanup_expired_sessions()
     ml_engine.train()
     yield
@@ -297,6 +301,8 @@ def _fetch_curriculum_for_syllabus(syllabus_id: Optional[int]) -> Dict[str, Any]
         by_subj.setdefault(t["subject_id"], []).append(t)
     for s in subjects:
         s["topics"] = by_subj.get(s["id"], [])
+    prog = (meta or {}).get("program", "")
+    youtube_lectures.attach_youtube_urls_to_subjects(subjects, prog)
     return {"subjects": subjects, "topics": topics, "syllabus": meta}
 
 
@@ -674,9 +680,13 @@ async def parse_my_syllabus_pdf(
     parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
+    parsed["program"] = auth["student"].get("program", "B.Tech")
     parsed["year_of_study"] = req_year
     parsed["semester"] = req_sem
     parsed["private"] = True
+    youtube_lectures.attach_youtube_urls_to_subjects(parsed.get("subjects") or [], parsed["program"])
+    for sec in parsed.get("detected_sections") or []:
+        youtube_lectures.attach_youtube_urls_to_subjects(sec.get("subjects") or [], parsed["program"])
     return parsed
 
 
@@ -700,9 +710,13 @@ def parse_my_syllabus_text(
     parsed["college_name"] = auth["student"].get("college_name") or parsed.get("meta", {}).get("college_hint", "")
     parsed["regulation"] = auth["student"].get("regulation") or parsed.get("meta", {}).get("regulation_hint", "")
     parsed["department"] = auth["student"].get("department", "CSE")
+    parsed["program"] = auth["student"].get("program", "B.Tech")
     parsed["year_of_study"] = req_year
     parsed["semester"] = req_sem
     parsed["private"] = True
+    youtube_lectures.attach_youtube_urls_to_subjects(parsed.get("subjects") or [], parsed["program"])
+    for sec in parsed.get("detected_sections") or []:
+        youtube_lectures.attach_youtube_urls_to_subjects(sec.get("subjects") or [], parsed["program"])
     return parsed
 
 
@@ -904,6 +918,9 @@ def confirm_my_syllabus(
                         "topics": saved_topics_list,
                     }
                 )
+
+            # Auto-add YouTube lecture resource for EVERY topic in this uploaded syllabus
+            youtube_lectures.populate_syllabus_resources(conn, new_syl_id, clean_program)
 
             # Save college & syllabus structure (NO personal data) so the next student sees it!
             if payload.share_college_directory and clean_college and catalog_subjects_for_share:

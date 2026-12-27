@@ -558,6 +558,8 @@ class LearnPulseML:
             urgency = round(min(100.0, deficit * 1.65 + diff_boost + decline_boost), 1)
             status = "Critical Gap" if mastery < 56.0 else ("Needs Review" if mastery < 74.0 else "Strong")
             recommended_diff = _difficulty_label(mastery)
+            from .youtube_lectures import youtube_lecture_url
+            yt_url = youtube_lecture_url(t["name"], s["name"], student.get("program") or "")
             topic_gaps.append(
                 {
                     "topic_id": t["id"],
@@ -569,6 +571,7 @@ class LearnPulseML:
                     "difficulty_level": t["difficulty_level"],
                     "prerequisites": t["prerequisites"],
                     "key_concepts": t["key_concepts"],
+                    "youtube_url": yt_url,
                     "attempts": len(qs),
                     "avg_score": raw_avg,
                     "mastery_score": mastery,
@@ -665,6 +668,7 @@ class LearnPulseML:
                     "target_mastery": round(min(92.0, student["target_score"]), 0),
                     "recommended_difficulty": gap["recommended_difficulty"],
                     "estimated_mins": est_mins,
+                    "youtube_url": gap.get("youtube_url", ""),
                     "completed": check_map.get(gap["topic_id"], False),
                     "action": (
                         f"Rebuild core intuition in {gap['prerequisites']} before practicing {gap['recommended_difficulty'].lower()} drills."
@@ -862,76 +866,80 @@ class LearnPulseML:
                         FROM topics t JOIN subjects s ON t.subject_id = s.id
                         WHERE s.syllabus_id = ?
                         ORDER BY s.code, t.id
-                        LIMIT 18
                         """,
                         (custom_syllabus_id,),
                     ).fetchall()
                 ]
+                saved_yt_rows = conn.execute(
+                    """
+                    SELECT r.id, r.topic_id, r.url, rp.status
+                    FROM resources r
+                    JOIN subjects s ON r.subject_id = s.id
+                    LEFT JOIN resource_progress rp ON rp.resource_id = r.id AND rp.student_id = ?
+                    WHERE s.syllabus_id = ? AND r.resource_type = 'Video'
+                    """,
+                    (student_id, custom_syllabus_id),
+                ).fetchall()
+                saved_yt_map = {int(sr["topic_id"]): dict(sr) for sr in saved_yt_rows}
+                p_row = conn.execute("SELECT COALESCE(program, '') FROM students WHERE id = ?", (student_id,)).fetchone()
+                prog_name = str(p_row[0]) if p_row else ""
 
         if custom_syllabus_id is not None and custom_topics:
-            from urllib.parse import quote_plus
+            from .youtube_lectures import youtube_lecture_url
+            gap_by_tid = {int(g["topic_id"]): g for g in topic_gaps}
+            # Prioritize assessed weak topics first, then include EVERY remaining syllabus topic
+            ordered_topics = []
+            seen_tids = set()
+            for g in topic_gaps:
+                tid = int(g["topic_id"])
+                ordered_topics.append(g)
+                seen_tids.add(tid)
+            for ct in custom_topics:
+                tid = int(ct["topic_id"])
+                if tid not in seen_tids:
+                    ordered_topics.append(ct)
+                    seen_tids.add(tid)
+
             dynamic_cards = []
-            target_topics = topic_gaps[:8] if has_gaps else custom_topics[:8]
-            for g in target_topics:
-                q_str = quote_plus(f"{g['topic_name']} {g['subject_name']} lecture")
-                diff = g.get("recommended_difficulty") or ("Foundational" if g.get("difficulty_level", 1) == 1 else "Intermediate")
+            for g in ordered_topics:
+                tid = int(g["topic_id"])
+                is_assessed = tid in gap_by_tid and has_gaps and g.get("mastery_score") is not None
+                saved_yt = saved_yt_map.get(tid)
+                yt_url = (saved_yt or {}).get("url") or youtube_lecture_url(g["topic_name"], g["subject_name"], prog_name)
+                diff = g.get("recommended_difficulty") or (
+                    "Foundational" if int(g.get("difficulty_level", 1) or 1) == 1
+                    else ("Intermediate" if int(g.get("difficulty_level", 1) or 1) == 2 else "Advanced")
+                )
                 reason = (
                     f"Targets {g['topic_name']} ({g['mastery_score']}% mastery, {g['status']})"
-                    if has_gaps and g.get("mastery_score") is not None
-                    else f"From your private syllabus ({g['subject_code']})"
+                    if is_assessed
+                    else f"From your syllabus ({g['subject_code']})"
                 )
                 dynamic_cards.append(
                     {
-                        "id": -(int(g["topic_id"]) * 10 + 1),
+                        "id": int(saved_yt["id"]) if saved_yt else -(tid * 10 + 1),
                         "subject_id": g["subject_id"],
                         "subject_code": g["subject_code"],
                         "subject_short": g["subject_short"],
                         "subject_name": g["subject_name"],
-                        "topic_id": g["topic_id"],
+                        "topic_id": tid,
                         "topic_name": g["topic_name"],
-                        "title": f"{g['topic_name']} — Video Lectures",
-                        "provider": "YouTube / NPTEL Search",
+                        "title": f"{g['topic_name']} — YouTube Lecture",
+                        "provider": "YouTube",
                         "resource_type": "Video",
                         "difficulty": diff,
                         "duration_mins": 30,
-                        "url": f"https://www.youtube.com/results?search_query={q_str}",
-                        "summary": f"Curated search for free lectures covering {g['topic_name']} in {g['subject_name']}.",
-                        "tags": f"{g['subject_short']}, {g['topic_name']}",
-                        "match_score": round(min(98.0, g.get("urgency_score", 0.0)), 0) if has_gaps else None,
+                        "url": yt_url,
+                        "summary": f"Watch curated YouTube lectures covering {g['topic_name']} in {g['subject_name']}.",
+                        "tags": f"{g['subject_short']}, YouTube, {g['topic_name']}",
+                        "match_score": round(min(98.0, g.get("urgency_score", 0.0)), 0) if is_assessed else None,
                         "tfidf_similarity": 1.0,
                         "urgency_score": g.get("urgency_score", 0.0),
                         "topic_mastery": g.get("mastery_score"),
                         "gap_status": g.get("status", "Your Syllabus"),
                         "reason": reason,
-                        "progress_status": None,
-                        "is_external_search": True,
-                    }
-                )
-                dynamic_cards.append(
-                    {
-                        "id": -(int(g["topic_id"]) * 10 + 2),
-                        "subject_id": g["subject_id"],
-                        "subject_code": g["subject_code"],
-                        "subject_short": g["subject_short"],
-                        "subject_name": g["subject_name"],
-                        "topic_id": g["topic_id"],
-                        "topic_name": g["topic_name"],
-                        "title": f"{g['topic_name']} — Notes & Examples",
-                        "provider": "NPTEL / Web Guide",
-                        "resource_type": "Article",
-                        "difficulty": diff,
-                        "duration_mins": 20,
-                        "url": f"https://www.google.com/search?q={quote_plus(g['topic_name'] + ' ' + g['subject_name'] + ' notes solved examples')}",
-                        "summary": f"Quick reference notes and solved problems for {g['topic_name']}.",
-                        "tags": f"{g['subject_short']}, notes",
-                        "match_score": round(min(95.0, g.get("urgency_score", 0.0)), 0) if has_gaps else None,
-                        "tfidf_similarity": 0.9,
-                        "urgency_score": g.get("urgency_score", 0.0),
-                        "topic_mastery": g.get("mastery_score"),
-                        "gap_status": g.get("status", "Your Syllabus"),
-                        "reason": reason,
-                        "progress_status": None,
-                        "is_external_search": True,
+                        "progress_status": (saved_yt or {}).get("status"),
+                        "is_external_search": not bool(saved_yt),
                     }
                 )
             combined = dynamic_cards
