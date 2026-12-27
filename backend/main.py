@@ -1046,7 +1046,13 @@ def get_my_resources(
     if subject_id is not None:
         filtered = [r for r in filtered if r["subject_id"] == subject_id]
     if resource_type:
-        filtered = [r for r in filtered if r["resource_type"].lower() == resource_type.lower()]
+        want = resource_type.strip().lower()
+        aliases = {
+            "video lecture": {"video lecture", "video"},
+            "interactive lab": {"interactive lab", "lab"},
+        }
+        allowed = aliases.get(want, {want})
+        filtered = [r for r in filtered if str(r.get("resource_type") or "").strip().lower() in allowed]
     if difficulty:
         filtered = [r for r in filtered if r["difficulty"].lower() == difficulty.lower()]
     if search:

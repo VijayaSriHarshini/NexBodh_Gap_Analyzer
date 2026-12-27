@@ -870,80 +870,80 @@ class LearnPulseML:
                         (custom_syllabus_id,),
                     ).fetchall()
                 ]
-                saved_yt_rows = conn.execute(
-                    """
-                    SELECT r.id, r.topic_id, r.url, rp.status
-                    FROM resources r
-                    JOIN subjects s ON r.subject_id = s.id
-                    LEFT JOIN resource_progress rp ON rp.resource_id = r.id AND rp.student_id = ?
-                    WHERE s.syllabus_id = ? AND r.resource_type = 'Video'
-                    """,
-                    (student_id, custom_syllabus_id),
-                ).fetchall()
-                saved_yt_map = {int(sr["topic_id"]): dict(sr) for sr in saved_yt_rows}
                 p_row = conn.execute("SELECT COALESCE(program, '') FROM students WHERE id = ?", (student_id,)).fetchone()
-                prog_name = str(p_row[0]) if p_row else ""
+                from .youtube_lectures import populate_syllabus_resources
+                populate_syllabus_resources(conn, custom_syllabus_id, str(p_row[0]) if p_row else "")
+                saved_res_rows = [
+                    dict(sr)
+                    for sr in conn.execute(
+                        """
+                        SELECT r.*, s.code AS subject_code, s.short_name AS subject_short,
+                               s.name AS subject_name, t.name AS topic_name,
+                               t.difficulty_level, rp.status AS progress_status
+                        FROM resources r
+                        JOIN subjects s ON r.subject_id = s.id
+                        JOIN topics t ON r.topic_id = t.id
+                        LEFT JOIN resource_progress rp ON rp.resource_id = r.id AND rp.student_id = ?
+                        WHERE s.syllabus_id = ?
+                        ORDER BY r.topic_id, r.id
+                        """,
+                        (student_id, custom_syllabus_id),
+                    ).fetchall()
+                ]
 
-        if custom_syllabus_id is not None and custom_topics:
-            from .youtube_lectures import youtube_lecture_url
+        if custom_syllabus_id is not None and saved_res_rows:
             gap_by_tid = {int(g["topic_id"]): g for g in topic_gaps}
-            # Prioritize assessed weak topics first, then include EVERY remaining syllabus topic
-            ordered_topics = []
-            seen_tids = set()
-            for g in topic_gaps:
-                tid = int(g["topic_id"])
-                ordered_topics.append(g)
-                seen_tids.add(tid)
-            for ct in custom_topics:
-                tid = int(ct["topic_id"])
-                if tid not in seen_tids:
-                    ordered_topics.append(ct)
-                    seen_tids.add(tid)
-
-            dynamic_cards = []
-            for g in ordered_topics:
-                tid = int(g["topic_id"])
-                is_assessed = tid in gap_by_tid and has_gaps and g.get("mastery_score") is not None
-                saved_yt = saved_yt_map.get(tid)
-                yt_url = (saved_yt or {}).get("url") or youtube_lecture_url(g["topic_name"], g["subject_name"], prog_name)
-                diff = g.get("recommended_difficulty") or (
-                    "Foundational" if int(g.get("difficulty_level", 1) or 1) == 1
-                    else ("Intermediate" if int(g.get("difficulty_level", 1) or 1) == 2 else "Advanced")
-                )
+            format_order = {
+                "Video Lecture": 0,
+                "Study Guide": 1,
+                "Practice Set": 2,
+                "Interactive Lab": 3,
+                "Textbook Chapter": 4,
+            }
+            ranked_custom = []
+            for r in saved_res_rows:
+                tid = int(r["topic_id"])
+                gap = gap_by_tid.get(tid)
+                is_assessed = bool(gap and has_gaps and gap.get("mastery_score") is not None)
+                urgency = float(gap.get("urgency_score", 0.0)) if is_assessed else 0.0
                 reason = (
-                    f"Targets {g['topic_name']} ({g['mastery_score']}% mastery, {g['status']})"
+                    f"Targets {r['topic_name']} ({gap['mastery_score']}% mastery, {gap['status']})"
                     if is_assessed
-                    else f"From your syllabus ({g['subject_code']})"
+                    else f"From your syllabus ({r['subject_code']})"
                 )
-                dynamic_cards.append(
+                ranked_custom.append(
                     {
-                        "id": int(saved_yt["id"]) if saved_yt else -(tid * 10 + 1),
-                        "subject_id": g["subject_id"],
-                        "subject_code": g["subject_code"],
-                        "subject_short": g["subject_short"],
-                        "subject_name": g["subject_name"],
+                        "id": int(r["id"]),
+                        "subject_id": int(r["subject_id"]),
+                        "subject_code": r["subject_code"],
+                        "subject_short": r["subject_short"],
+                        "subject_name": r["subject_name"],
                         "topic_id": tid,
-                        "topic_name": g["topic_name"],
-                        "title": f"{g['topic_name']} — YouTube Lecture",
-                        "provider": "YouTube",
-                        "resource_type": "Video",
-                        "difficulty": diff,
-                        "duration_mins": 30,
-                        "url": yt_url,
-                        "summary": f"Watch curated YouTube lectures covering {g['topic_name']} in {g['subject_name']}.",
-                        "tags": f"{g['subject_short']}, YouTube, {g['topic_name']}",
-                        "match_score": round(min(98.0, g.get("urgency_score", 0.0)), 0) if is_assessed else None,
+                        "topic_name": r["topic_name"],
+                        "title": r["title"],
+                        "provider": r["provider"],
+                        "resource_type": r["resource_type"],
+                        "difficulty": r["difficulty"],
+                        "duration_mins": int(r["duration_mins"] or 25),
+                        "url": r["url"],
+                        "summary": r["summary"],
+                        "tags": r["tags"],
+                        "match_score": round(min(98.0, urgency), 0) if is_assessed else None,
                         "tfidf_similarity": 1.0,
-                        "urgency_score": g.get("urgency_score", 0.0),
-                        "topic_mastery": g.get("mastery_score"),
-                        "gap_status": g.get("status", "Your Syllabus"),
+                        "urgency_score": urgency,
+                        "topic_mastery": gap.get("mastery_score") if gap else None,
+                        "gap_status": gap.get("status", "Your Syllabus") if gap else "Your Syllabus",
                         "reason": reason,
-                        "progress_status": (saved_yt or {}).get("status"),
-                        "is_external_search": not bool(saved_yt),
+                        "progress_status": r.get("progress_status"),
+                        "is_external_search": False,
+                        "_fmt_order": format_order.get(r["resource_type"], 9),
                     }
                 )
-            combined = dynamic_cards
-            return combined[:limit] if limit > 0 else combined
+            # Prioritize weak/urgent topics first, and keep formats cleanly grouped
+            ranked_custom.sort(key=lambda x: (-x["urgency_score"], x["_fmt_order"], x["subject_code"], x["topic_id"]))
+            for item in ranked_custom:
+                item.pop("_fmt_order", None)
+            return ranked_custom[:limit] if limit > 0 else ranked_custom
 
         return ranked[:limit] if limit > 0 else ranked
 

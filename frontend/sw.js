@@ -1,6 +1,6 @@
 /* Nexbodh Service Worker — caches public app shell only, NEVER private API data */
 
-const CACHE_NAME = "nexbodh-shell-v7";
+const CACHE_NAME = "nexbodh-shell-v8";
 const SHELL_ASSETS = [
   "/",
   "/manifest.json",
