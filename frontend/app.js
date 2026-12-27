@@ -725,7 +725,6 @@
     const errBox = $("#register-error");
     const btn = $("#btn-register-submit");
     errBox.classList.add("hidden");
-    const role = $("#reg-role")?.value === "admin" ? "admin" : "student";
     const regPw = $("#reg-password").value;
     const regPwConfirm = $("#reg-password-confirm").value;
     if (regPw !== regPwConfirm) {
@@ -734,54 +733,36 @@
       return;
     }
     btn.disabled = true;
-    btn.textContent = role === "admin" ? "Creating admin account…" : "Creating account…";
+    btn.textContent = "Creating account…";
     try {
-      const body = role === "admin"
-        ? {
-            name: $("#reg-name").value.trim(),
-            email: $("#reg-email").value.trim(),
-            password: regPw,
-            confirm_password: regPwConfirm,
-            role: "admin",
-            college_name: "",
-            regulation: "",
-            program: "B.Tech",
-            department: "ADMIN",
-            year_of_study: 1,
-            semester: 1,
-          }
-        : {
-            name: $("#reg-name").value.trim(),
-            email: $("#reg-email").value.trim(),
-            password: regPw,
-            confirm_password: regPwConfirm,
-            role: "student",
-            college_name: $("#reg-college").value.trim(),
-            regulation: $("#reg-reg").value.trim(),
-            program: $("#reg-program")?.value || "B.Tech",
-            department: $("#reg-dept").value,
-            year_of_study: Number($("#reg-year").value),
-            semester: Number($("#reg-sem").value),
-            target_score: Number($("#reg-target").value) || 82,
-          };
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          name: $("#reg-name").value.trim(),
+          email: $("#reg-email").value.trim(),
+          password: regPw,
+          confirm_password: regPwConfirm,
+          college_name: $("#reg-college").value.trim(),
+          regulation: $("#reg-reg").value.trim(),
+          program: $("#reg-program")?.value || "B.Tech",
+          department: $("#reg-dept").value,
+          year_of_study: Number($("#reg-year").value),
+          semester: Number($("#reg-sem").value),
+          target_score: Number($("#reg-target").value) || 82,
+        }),
       });
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not create account.");
       $("#form-register").reset();
       $("#reg-pw-match-hint").classList.add("hidden");
-      if (window.NexbodhV4?.setRegisterRole) window.NexbodhV4.setRegisterRole("student");
       await finishAuth(data, `Welcome to Nexbodh, ${data.student.name}!`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      const curRole = $("#reg-role")?.value === "admin" ? "admin" : "student";
-      btn.textContent = curRole === "admin" ? "Create Admin Account →" : "Continue to Syllabus Setup →";
+      btn.textContent = "Continue to Syllabus Setup →";
     }
   }
 

@@ -581,34 +581,8 @@
   // -------------------------------------------------------------------
   // Wire listeners + Public hook API called from app.js
   // -------------------------------------------------------------------
-  function setRegisterRole(role) {
-    const isAdmin = role === "admin";
-    const roleInput = $("#reg-role");
-    if (roleInput) roleInput.value = isAdmin ? "admin" : "student";
-    $("#reg-role-student")?.classList.toggle("active", !isAdmin);
-    $("#reg-role-student")?.setAttribute("aria-checked", String(!isAdmin));
-    $("#reg-role-admin")?.classList.toggle("active", isAdmin);
-    $("#reg-role-admin")?.setAttribute("aria-checked", String(isAdmin));
-    $("#reg-student-fields")?.classList.toggle("hidden", isAdmin);
-    $("#reg-admin-note")?.classList.toggle("hidden", !isAdmin);
-    const collegeEl = $("#reg-college");
-    if (collegeEl) {
-      if (isAdmin) collegeEl.removeAttribute("required");
-      else collegeEl.setAttribute("required", "required");
-    }
-    const submitBtn = $("#btn-register-submit");
-    if (submitBtn && !submitBtn.disabled) {
-      submitBtn.textContent = isAdmin ? "Create Admin Account →" : "Continue to Syllabus Setup →";
-    }
-    $("#register-error")?.classList.add("hidden");
-  }
-
   function initV4() {
     loadCourseCatalog();
-
-    $("#reg-role-student")?.addEventListener("click", () => setRegisterRole("student"));
-    $("#reg-role-admin")?.addEventListener("click", () => setRegisterRole("admin"));
-    setRegisterRole("student");
 
     $("#top-streak-pill")?.addEventListener("click", () => bridge().switchView?.("progress"));
     $("#notes-pdf-btn")?.addEventListener("click", () => $("#notes-pdf-input")?.click());
@@ -635,7 +609,6 @@
 
   window.NexbodhV4 = {
     applyProgramOptions,
-    setRegisterRole,
     onAuthReady(_student, curriculum, report) {
       populateSubjectHelpers(curriculum);
       renderQuickChips(report);

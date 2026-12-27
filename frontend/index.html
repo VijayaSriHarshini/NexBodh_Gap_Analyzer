@@ -82,17 +82,6 @@
         <!-- Clean Create Account Form -->
         <form id="form-register" class="stacked-form hidden">
           <div class="form-field">
-            <span class="field-label">Account Type</span>
-            <input id="reg-role" type="hidden" value="student" />
-            <div class="role-toggle" role="radiogroup" aria-label="Account type">
-              <button type="button" id="reg-role-student" class="role-btn active" role="radio" aria-checked="true">Student</button>
-              <button type="button" id="reg-role-admin" class="role-btn" role="radio" aria-checked="false">Admin</button>
-            </div>
-          </div>
-          <div id="reg-admin-note" class="admin-role-note hidden">
-            <strong>Admin account:</strong> No college or course details required. Opens the Admin Users &amp; Activity Logs dashboard directly. <em>Only authorized admin emails are allowed.</em>
-          </div>
-          <div class="form-field">
             <label for="reg-name" class="field-label">Full Name *</label>
             <input id="reg-name" type="text" class="input" placeholder="e.g. Ananya Rao" autocomplete="name" required />
           </div>
@@ -118,61 +107,59 @@
           </div>
           <div id="reg-pw-match-hint" class="muted-xs hidden"></div>
 
-          <div id="reg-student-fields" class="stacked-form" style="gap:12px;">
-            <div class="form-row-2">
-              <div class="form-field">
-                <label for="reg-college" class="field-label">College / University Name *</label>
-                <input id="reg-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, CBIT, VNR VJIET, VRSEC…" required />
-              </div>
-              <div class="form-field">
-                <label for="reg-reg" class="field-label">Regulation (optional)</label>
-                <input id="reg-reg" type="text" class="input" placeholder="e.g. R22, R23, CBCS" />
-              </div>
-            </div>
-            <div class="muted-xs" style="margin-top:-4px;line-height:1.4;">Not listed? Type your college name above — you can upload its syllabus PDF next and save it for future students from your college.</div>
-            <div class="form-row-2">
-              <div class="form-field">
-                <label for="reg-program" class="field-label">Course / Program *</label>
-                <select id="reg-program" class="input">
-                  <option value="B.Tech" selected>B.Tech / B.E.</option>
-                  <option value="BCA">BCA</option>
-                  <option value="BBA">BBA</option>
-                  <option value="B.Com">B.Com</option>
-                  <option value="MCA">MCA</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label for="reg-dept" class="field-label">Branch / Specialization</label>
-                <select id="reg-dept" class="input">
-                  <option value="CSE">CSE</option><option value="IT">IT</option>
-                  <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
-                  <option value="EEE">EEE</option><option value="MECH">MECH</option>
-                  <option value="CIVIL">CIVIL</option><option value="OTHER">OTHER</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-row-2">
-              <div class="form-field">
-                <label for="reg-year" class="field-label">Year</label>
-                <select id="reg-year" class="input">
-                  <option value="1">Year 1</option><option value="2">Year 2</option>
-                  <option value="3" selected>Year 3</option><option value="4">Year 4</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label for="reg-sem" class="field-label">Semester</label>
-                <select id="reg-sem" class="input">
-                  <option value="1" selected>Sem 1</option>
-                  <option value="2">Sem 2</option>
-                </select>
-              </div>
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="reg-college" class="field-label">College / University Name *</label>
+              <input id="reg-college" list="university-datalist" type="text" class="input" placeholder="e.g. JNTUH, CBIT, VNR VJIET, VRSEC…" required />
             </div>
             <div class="form-field">
-              <label for="reg-target" class="field-label">Target Score %</label>
-              <input id="reg-target" type="number" min="40" max="100" value="82" class="input" />
+              <label for="reg-reg" class="field-label">Regulation (optional)</label>
+              <input id="reg-reg" type="text" class="input" placeholder="e.g. R22, R23, CBCS" />
             </div>
-            <div class="muted-xs" style="line-height:1.45;">Next, you'll upload your syllabus PDF or fetch it from your college website and confirm your college details before entering your workspace.</div>
           </div>
+          <div class="muted-xs" style="margin-top:-4px;line-height:1.4;">Not listed? Type your college name above — you can upload its syllabus PDF next and save it for future students from your college.</div>
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="reg-program" class="field-label">Course / Program *</label>
+              <select id="reg-program" class="input">
+                <option value="B.Tech" selected>B.Tech / B.E.</option>
+                <option value="BCA">BCA</option>
+                <option value="BBA">BBA</option>
+                <option value="B.Com">B.Com</option>
+                <option value="MCA">MCA</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="reg-dept" class="field-label">Branch / Specialization</label>
+              <select id="reg-dept" class="input">
+                <option value="CSE">CSE</option><option value="IT">IT</option>
+                <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
+                <option value="EEE">EEE</option><option value="MECH">MECH</option>
+                <option value="CIVIL">CIVIL</option><option value="OTHER">OTHER</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="reg-year" class="field-label">Year</label>
+              <select id="reg-year" class="input">
+                <option value="1">Year 1</option><option value="2">Year 2</option>
+                <option value="3" selected>Year 3</option><option value="4">Year 4</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="reg-sem" class="field-label">Semester</label>
+              <select id="reg-sem" class="input">
+                <option value="1" selected>Sem 1</option>
+                <option value="2">Sem 2</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="reg-target" class="field-label">Target Score %</label>
+            <input id="reg-target" type="number" min="40" max="100" value="82" class="input" />
+          </div>
+          <div class="muted-xs" style="line-height:1.45;">Next, you'll upload your syllabus PDF or fetch it from your college website and confirm your college details before entering your workspace.</div>
 
           <div id="register-error" class="form-error hidden"></div>
           <button type="submit" class="btn btn-primary btn-full" id="btn-register-submit">Continue to Syllabus Setup →</button>
