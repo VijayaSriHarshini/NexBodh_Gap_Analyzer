@@ -84,6 +84,7 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=4, max_length=120)
     password: str = Field(..., min_length=6, max_length=128)
     confirm_password: Optional[str] = Field(default=None, max_length=128)
+    role: str = Field(default="student", pattern="^(student|admin)$")
     program: str = Field(default="B.Tech", min_length=2, max_length=24)
     department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(default=2, ge=1, le=4)
@@ -416,27 +417,41 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     if payload.confirm_password is not None and payload.password != payload.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match. Please re-enter carefully.")
 
+    is_admin_reg = payload.role == "admin"
+    if is_admin_reg and not is_admin_email(clean_email):
+        raise HTTPException(
+            status_code=403,
+            detail="Only authorized admin emails can register as Admin. Please select Student instead.",
+        )
+    # Also auto-confirm syllabus for authorized admin emails even if they left role on Student
+    skip_syllabus = is_admin_reg or is_admin_email(clean_email)
+
     pw_hash = hash_password(payload.password)
     initials = "".join(part[0].upper() for part in clean_name.split()[:2] if part) or "ST"
-    roll_no = f"NXB{initials}{random.randint(1000, 9999)}"
+    roll_prefix = "ADM" if is_admin_reg else "NXB"
+    roll_no = f"{roll_prefix}{initials}{random.randint(1000, 9999)}"
 
     # Check Firestore before creating to avoid duplicate emails across cold restarts
     firestore_sync.hydrate_user_by_email(clean_email)
 
-    clean_program = courses.normalize_program(payload.program)
-    clean_year = courses.clamp_year(clean_program, payload.year_of_study)
+    clean_program = "Admin" if is_admin_reg else courses.normalize_program(payload.program)
+    clean_dept = "ADMIN" if is_admin_reg else payload.department.strip().upper()
+    clean_year = 1 if is_admin_reg else courses.clamp_year(clean_program, payload.year_of_study)
+    clean_sem = 1 if is_admin_reg else payload.semester
+    clean_college = "" if is_admin_reg else payload.college_name.strip()
+    clean_reg = "" if is_admin_reg else payload.regulation.strip().upper()
 
     try:
         with db_session() as conn:
             while conn.execute("SELECT 1 FROM students WHERE roll_no = ?", (roll_no,)).fetchone():
-                roll_no = f"NXB{initials}{random.randint(1000, 9999)}"
+                roll_no = f"{roll_prefix}{initials}{random.randint(1000, 9999)}"
             cur = conn.execute(
                 """
                 INSERT INTO students (
                     roll_no, name, email, password_hash, program, department, year_of_study, semester,
                     college_name, regulation, syllabus_id, syllabus_confirmed,
                     attendance_pct, target_score, timeout_minutes, is_demo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0)
                 """,
                 (
                     roll_no,
@@ -444,11 +459,12 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
                     clean_email,
                     pw_hash,
                     clean_program,
-                    payload.department.strip().upper(),
+                    clean_dept,
                     clean_year,
-                    payload.semester,
-                    payload.college_name.strip(),
-                    payload.regulation.strip().upper(),
+                    clean_sem,
+                    clean_college,
+                    clean_reg,
+                    1 if skip_syllabus else 0,
                     round(payload.attendance_pct, 1),
                     round(payload.target_score, 1),
                     SESSION_TIMEOUT_MINUTES,
@@ -462,9 +478,13 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     firestore_sync.sync_student(student_id)
     activity.log_activity(
         student_id,
-        "register",
-        f"Joined {clean_program} · {payload.department.strip().upper()} (Y{clean_year} S{payload.semester}) — {payload.college_name.strip() or 'College TBD'}",
-        metadata={"program": clean_program, "department": payload.department.strip().upper(), "college": payload.college_name.strip()},
+        "register_admin" if is_admin_reg else "register",
+        (
+            "Created Admin account"
+            if is_admin_reg
+            else f"Joined {clean_program} · {clean_dept} (Y{clean_year} S{clean_sem}) — {clean_college or 'College TBD'}"
+        ),
+        metadata={"role": payload.role, "program": clean_program, "department": clean_dept, "college": clean_college},
         user_email=clean_email,
         user_name=clean_name,
     )

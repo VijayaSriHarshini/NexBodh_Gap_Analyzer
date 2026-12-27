@@ -1648,3 +1648,39 @@ select.input, .select-compact { padding-right: 28px; text-overflow: ellipsis; ov
 @media print {
   .pill-nav, .topbar-actions, .tutor-composer, .notes-upload-box { display: none !important; }
 }
+
+/* Account Type Toggle (Student / Admin) */
+.role-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+}
+.role-btn {
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  font-weight: 700;
+  font-size: 13px;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.role-btn.active {
+  background: #ffffff;
+  color: #0f5132;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+.admin-role-note {
+  font-size: 12.5px;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #edf4ff;
+  border: 1px solid #c7d9ff;
+  color: #1e3a8a;
+}
