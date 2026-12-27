@@ -142,7 +142,7 @@
     const b = $(badgeSel);
     const w = $(warnSel);
     if (b) {
-      b.textContent = configured ? `AI Ready · ${model || "gemini-2.5-flash"}` : "API Key Needed";
+      b.textContent = configured ? `AI Ready · ${model || "gemini-3.5-flash-lite"}` : "API Key Needed";
       b.className = `badge-soft ${configured ? "ok" : "warn"}`;
     }
     if (w) {

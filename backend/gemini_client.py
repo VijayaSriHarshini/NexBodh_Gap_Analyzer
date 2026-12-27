@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 
 def get_api_key() -> str:
@@ -64,33 +64,47 @@ def _call_gemini(
     if system_instruction:
         body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        err_raw = exc.read().decode("utf-8", errors="ignore")
-        # Never leak API key in error text
-        err_msg = ""
+    import time as _time
+    last_exc: Optional[Exception] = None
+    data: Optional[Dict[str, Any]] = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
         try:
-            err_json = json.loads(err_raw)
-            err_msg = str((err_json.get("error") or {}).get("message") or "")
-        except Exception:
-            err_msg = err_raw[:200]
-        if key:
-            err_msg = err_msg.replace(key, "[REDACTED]")
-        if exc.code == 429:
-            raise HTTPException(status_code=429, detail=f"Gemini API rate limit reached. Please retry in a moment. {err_msg}".strip()) from exc
-        raise HTTPException(status_code=502, detail=f"Gemini API error ({exc.code}): {err_msg or 'Upstream failure'}") from exc
-    except urllib.error.URLError as exc:
-        raise HTTPException(status_code=502, detail="Could not reach Gemini API right now. Please try again.") from exc
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail="Gemini API request timed out. Try a shorter PDF excerpt or retry.") from exc
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                break
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            err_raw = exc.read().decode("utf-8", errors="ignore")
+            err_msg = ""
+            try:
+                err_json = json.loads(err_raw)
+                err_msg = str((err_json.get("error") or {}).get("message") or "")
+            except Exception:
+                err_msg = err_raw[:200]
+            if key:
+                err_msg = err_msg.replace(key, "[REDACTED]")
+            if exc.code in (500, 503) and attempt < 2:
+                _time.sleep(1.5 * (attempt + 1))
+                continue
+            if exc.code == 429:
+                raise HTTPException(status_code=429, detail=f"Gemini API rate limit reached. Please retry in a moment. {err_msg}".strip()) from exc
+            raise HTTPException(status_code=502, detail=f"Gemini API error ({exc.code}): {err_msg or 'Upstream failure'}") from exc
+        except urllib.error.URLError as exc:
+            last_exc = exc
+            if attempt < 2:
+                _time.sleep(1.5)
+                continue
+            raise HTTPException(status_code=502, detail="Could not reach Gemini API right now. Please try again.") from exc
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Gemini API request timed out. Try a shorter PDF excerpt or retry.") from exc
+    if data is None:
+        raise HTTPException(status_code=502, detail="Gemini API is temporarily busy. Please retry in a few seconds.") from last_exc
 
     candidates = data.get("candidates") or []
     if not candidates:
