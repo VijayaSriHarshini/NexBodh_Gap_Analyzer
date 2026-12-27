@@ -75,9 +75,14 @@
               <button type="button" class="pw-toggle-btn" data-target="login-password" aria-label="Show password">Show</button>
             </div>
           </div>
-          <div class="forgot-link-row">
+          <div class="login-options-row">
+            <label class="remember-check">
+              <input id="login-remember" type="checkbox" />
+              <span>Remember me <small class="remember-hint">(7 days)</small></span>
+            </label>
             <button type="button" id="btn-forgot-pw" class="link-btn">Forgot password?</button>
           </div>
+          <div class="muted-xs remember-sub-hint">Unchecked = logs out automatically when you close the browser.</div>
           <div id="login-error" class="form-error hidden"></div>
           <button type="submit" class="btn btn-primary btn-full" id="btn-login-submit">Sign In to My Workspace</button>
         </form>
@@ -1268,7 +1273,10 @@
           <button type="button" id="btn-show-delete-account" class="btn btn-ghost btn-sm danger-text">Delete Account</button>
         </div>
         <form id="form-delete-account" class="stacked-form hidden" style="margin-top:10px;">
-          <input id="delete-acct-password" type="password" class="input" placeholder="Enter your password to confirm deletion" required />
+          <div class="password-input-wrap">
+            <input id="delete-acct-password" type="password" class="input" placeholder="Enter your password to confirm deletion" autocomplete="current-password" required />
+            <button type="button" class="pw-toggle-btn" data-target="delete-acct-password" aria-label="Show password">Show</button>
+          </div>
           <div id="delete-acct-error" class="form-error hidden"></div>
           <div class="modal-actions" style="justify-content:flex-end;">
             <button type="button" id="btn-cancel-delete-account" class="btn btn-secondary btn-sm">Keep Account</button>
@@ -1292,6 +1300,36 @@
         </button>
       </div>
       <div id="admin-user-detail-body" class="admin-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- Reusable Step-Up Password Confirmation Modal (Sensitive Actions) -->
+  <div id="pw-confirm-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card pw-confirm-card" role="dialog" aria-modal="true" aria-labelledby="pw-confirm-title">
+      <div class="modal-head">
+        <div>
+          <div class="pw-confirm-shield">Security Verification</div>
+          <h2 id="pw-confirm-title" class="modal-title">Confirm Password</h2>
+          <p class="card-desc" id="pw-confirm-desc">Re-enter your account password to continue this sensitive action.</p>
+        </div>
+        <button type="button" id="pw-confirm-close" class="icon-btn" aria-label="Close password verification">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form id="form-pw-confirm" class="stacked-form">
+        <div class="form-field">
+          <label for="pw-confirm-input" class="field-label">Account Password</label>
+          <div class="password-input-wrap">
+            <input id="pw-confirm-input" type="password" class="input" placeholder="Enter your password" autocomplete="current-password" required />
+            <button type="button" class="pw-toggle-btn" data-target="pw-confirm-input" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <div id="pw-confirm-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="pw-confirm-cancel" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="pw-confirm-submit" class="btn btn-primary">Verify &amp; Continue</button>
+        </div>
+      </form>
     </div>
   </div>
 

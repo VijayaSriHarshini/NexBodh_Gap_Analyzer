@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_activity_at REAL NOT NULL,
     timeout_seconds INTEGER NOT NULL,
     expires_at REAL NOT NULL,
+    remember_me INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
 );
 
@@ -303,6 +304,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     cat_cols = {r["name"] for r in conn.execute("PRAGMA table_info(college_catalog)").fetchall()}
     if cat_cols and "program" not in cat_cols:
         conn.execute("ALTER TABLE college_catalog ADD COLUMN program TEXT NOT NULL DEFAULT 'B.Tech'")
+
+    sess_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    if sess_cols and "remember_me" not in sess_cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN remember_me INTEGER NOT NULL DEFAULT 0")
 
     # Migrate subjects table if missing syllabus_id or still has global UNIQUE(code)
     subj_info = conn.execute("PRAGMA table_info(subjects)").fetchall()

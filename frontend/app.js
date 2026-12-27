@@ -2,11 +2,38 @@
 
 (function () {
   const TOKEN_KEY = "nexbodh_session_token";
-  const FIXED_TIMEOUT_SECS = 600; // Backend enforces 10-minute inactivity expiry
+  const FIXED_TIMEOUT_SECS = 600; // Backend enforces 10-minute inactivity expiry when Remember Me is unchecked
   const HEARTBEAT_THROTTLE_MS = 25000;
 
+  function getStoredToken() {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveStoredToken(token, rememberMe) {
+    try {
+      sessionStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_KEY);
+      if (rememberMe) {
+        localStorage.setItem(TOKEN_KEY, token);
+      } else {
+        sessionStorage.setItem(TOKEN_KEY, token);
+      }
+    } catch (_) {}
+  }
+
+  function clearStoredToken() {
+    try {
+      sessionStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_KEY);
+    } catch (_) {}
+  }
+
   const state = {
-    token: localStorage.getItem(TOKEN_KEY) || "",
+    token: getStoredToken(),
     student: null,
     session: null,
     expiresAtMs: 0,
@@ -106,13 +133,56 @@
       .catch(() => {});
   }
 
+  let _pwConfirmResolver = null;
+
+  function askPasswordConfirm(title, description, confirmLabel = "Verify & Continue") {
+    return new Promise((resolve) => {
+      const backdrop = $("#pw-confirm-backdrop");
+      const input = $("#pw-confirm-input");
+      const errBox = $("#pw-confirm-error");
+      const submitBtn = $("#pw-confirm-submit");
+      if (!backdrop || !input) {
+        resolve(null);
+        return;
+      }
+      $("#pw-confirm-title").textContent = title || "Confirm Password";
+      $("#pw-confirm-desc").textContent = description || "Re-enter your account password to continue this sensitive action.";
+      submitBtn.textContent = confirmLabel;
+      submitBtn.disabled = false;
+      input.value = "";
+      input.type = "password";
+      const toggleBtn = backdrop.querySelector(".pw-toggle-btn");
+      if (toggleBtn) toggleBtn.textContent = "Show";
+      errBox.textContent = "";
+      errBox.classList.add("hidden");
+      backdrop.classList.remove("hidden");
+      _pwConfirmResolver = resolve;
+      setTimeout(() => input.focus(), 40);
+    });
+  }
+
+  function closePasswordConfirm(result = null) {
+    const backdrop = $("#pw-confirm-backdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+    if (_pwConfirmResolver) {
+      const r = _pwConfirmResolver;
+      _pwConfirmResolver = null;
+      r(result);
+    }
+  }
+
   async function api(path, opts = {}) {
     const headers = Object.assign({}, opts.headers || {});
     if (state.token) {
       headers.Authorization = `Bearer ${state.token}`;
     }
     const res = await fetch(path, { ...opts, headers });
-    if (res.status === 401 && state.token && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
+    const skipAutoLogout =
+      path.startsWith("/api/auth/login") ||
+      path.startsWith("/api/auth/register") ||
+      path.startsWith("/api/auth/verify-password") ||
+      path.startsWith("/api/auth/account");
+    if (res.status === 401 && state.token && !skipAutoLogout) {
       let msg = "Your session expired due to inactivity. Please sign in again.";
       try {
         const err = await res.json();
@@ -134,12 +204,29 @@
 
   async function downloadWithAuth(path, fallbackName) {
     try {
-      const res = await fetch(path, { headers: { Authorization: `Bearer ${state.token}` } });
+      const headers = { Authorization: `Bearer ${state.token}` };
+      if (path.startsWith("/api/me/export")) {
+        const pw = await askPasswordConfirm(
+          "Confirm Data Export",
+          "Re-enter your account password to export your private report.",
+          "Verify & Export"
+        );
+        if (!pw) return;
+        headers["X-Confirm-Password"] = pw;
+      }
+      const res = await fetch(path, { headers });
       if (res.status === 401) {
         performLogout("Your session expired due to inactivity. Please sign in again.");
         return;
       }
-      if (!res.ok) throw new Error("Export failed.");
+      if (!res.ok) {
+        let msg = "Export failed.";
+        try {
+          const err = await res.json();
+          msg = err.detail || msg;
+        } catch (_) {}
+        throw new Error(msg);
+      }
       const blob = await res.blob();
       const disp = res.headers.get("Content-Disposition") || "";
       const match = disp.match(/filename="([^"]+)"/);
@@ -280,7 +367,7 @@
     state.session = null;
     state.syllabusDraft = null;
     state.expiresAtMs = 0;
-    localStorage.removeItem(TOKEN_KEY);
+    clearStoredToken();
 
     if (tok) {
       fetch("/api/auth/logout", {
@@ -422,7 +509,7 @@
     $("#form-login").addEventListener("submit", handleLogin);
     $("#form-register").addEventListener("submit", handleRegister);
 
-    // Show / Hide password toggles on both Sign In and Create Account
+    // Show / Hide password toggles across Sign In, Create Account, Reset & Confirm modals
     $$(".pw-toggle-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const input = document.getElementById(btn.dataset.target);
@@ -432,6 +519,40 @@
         btn.textContent = showing ? "Show" : "Hide";
         btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
       });
+    });
+
+    // Step-up password confirmation modal for sensitive actions
+    $("#pw-confirm-cancel")?.addEventListener("click", () => closePasswordConfirm(null));
+    $("#pw-confirm-close")?.addEventListener("click", () => closePasswordConfirm(null));
+    $("#pw-confirm-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "pw-confirm-backdrop") closePasswordConfirm(null);
+    });
+    $("#form-pw-confirm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("#pw-confirm-input");
+      const errBox = $("#pw-confirm-error");
+      const btn = $("#pw-confirm-submit");
+      const pw = input.value;
+      if (!pw) return;
+      const origLabel = btn.textContent;
+      errBox.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Verifying…";
+      try {
+        await api("/api/auth/verify-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: pw }),
+        });
+        closePasswordConfirm(pw);
+      } catch (err) {
+        errBox.textContent = err.message || "Incorrect password.";
+        errBox.classList.remove("hidden");
+        input.select();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
     });
 
     // Live double-verification password match feedback
@@ -668,7 +789,7 @@
     state.student = data.student;
     state.report = data.report;
     state.lastHeartbeatMs = Date.now();
-    localStorage.setItem(TOKEN_KEY, data.token);
+    saveStoredToken(data.token, Boolean(data.session?.remember_me));
     syncSessionTimer(data.session);
     await loadMyCurriculum();
     if (!state.student.syllabus_confirmed && !state.student.is_admin) {
@@ -699,18 +820,25 @@
     btn.disabled = true;
     btn.textContent = "Signing in…";
     try {
+      const rememberMe = Boolean($("#login-remember")?.checked);
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: $("#login-email").value.trim(),
           password: $("#login-password").value,
+          remember_me: rememberMe,
         }),
       });
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not sign in.");
       $("#form-login").reset();
-      await finishAuth(data, `Welcome back, ${data.student.name}!`);
+      await finishAuth(
+        data,
+        rememberMe
+          ? `Welcome back, ${data.student.name}! Staying signed in for 7 days.`
+          : `Welcome back, ${data.student.name}!`
+      );
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
@@ -1130,6 +1258,17 @@
       return;
     }
 
+    let confirmPw = "";
+    if (state.student?.syllabus_confirmed) {
+      const pw = await askPasswordConfirm(
+        "Confirm Syllabus Replacement",
+        "Replacing your existing confirmed syllabus updates your subjects, topics, and study plan. Re-enter your password to continue.",
+        "Verify & Save Syllabus"
+      );
+      if (!pw) return;
+      confirmPw = pw;
+    }
+
     const btn = $("#cfm-submit-btn");
     btn.disabled = true;
     btn.textContent = "Saving private syllabus…";
@@ -1152,6 +1291,7 @@
           source_url: state.syllabusDraft?.source_url || "",
           source_filename: state.syllabusDraft?.source_filename || "",
           subjects: validSubjects,
+          current_password: confirmPw || undefined,
         }),
       });
       state.student = data.student;
@@ -1174,6 +1314,16 @@
   }
 
   async function confirmUseDefaultSyllabus() {
+    let confirmPw = "";
+    if (state.student?.syllabus_confirmed) {
+      const pw = await askPasswordConfirm(
+        "Confirm Syllabus Switch",
+        "Re-enter your password to switch back to the default Core CS curriculum.",
+        "Verify & Switch"
+      );
+      if (!pw) return;
+      confirmPw = pw;
+    }
     try {
       const data = await api("/api/me/syllabus/confirm", {
         method: "POST",
@@ -1188,6 +1338,7 @@
           semester: state.student?.semester || 4,
           source_type: "default",
           subjects: [],
+          current_password: confirmPw || undefined,
         }),
       });
       state.student = data.student;
@@ -1233,6 +1384,12 @@
 
   async function handleSaveSettings(e) {
     e.preventDefault();
+    const pw = await askPasswordConfirm(
+      "Confirm Profile Settings",
+      "Re-enter your account password to save changes to your profile settings.",
+      "Verify & Save"
+    );
+    if (!pw) return;
     try {
       const data = await api("/api/auth/settings", {
         method: "PUT",
@@ -1247,6 +1404,7 @@
           semester: Number($("#set-sem").value),
           target_score: Number($("#set-target").value) || 82,
           attendance_pct: Number($("#set-att").value) || 80,
+          current_password: pw,
         }),
       });
       state.student = data.student;
@@ -1281,7 +1439,7 @@
       state.report = null;
       state.session = null;
       state.syllabusDraft = null;
-      localStorage.removeItem(TOKEN_KEY);
+      clearStoredToken();
       showAuthScreen("Your account, private syllabus, and all scores were permanently deleted.");
     } catch (err) {
       errBox.textContent = err.message;
@@ -2065,6 +2223,7 @@
     api: (url, opts) => api(url, opts),
     toast: (msg, isErr) => toast(msg, isErr),
     switchView: (v) => switchView(v),
+    askPasswordConfirm: (title, desc, label) => askPasswordConfirm(title, desc, label),
     getToken: () => state.token,
     getStudent: () => state.student,
     getCurriculum: () => state.curriculum,

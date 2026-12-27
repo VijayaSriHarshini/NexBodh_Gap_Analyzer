@@ -32,7 +32,7 @@ def get_smtp_config() -> dict:
     except ValueError:
         port = 587
     user = os.environ.get("SMTP_USER", "").strip()
-    password = os.environ.get("SMTP_PASS", "").strip()
+    password = os.environ.get("SMTP_PASS", "").replace(" ", "").strip()
     sender = os.environ.get("SMTP_FROM", "").strip() or user
     return {"host": host, "port": port, "user": user, "pass": password, "from": sender}
 

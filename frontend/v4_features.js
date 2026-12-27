@@ -327,8 +327,17 @@
 
   async function handleDeleteNote() {
     if (!activeNoteId) return;
+    const pw = await bridge().askPasswordConfirm?.(
+      "Confirm Note Deletion",
+      "Re-enter your account password to permanently delete this saved AI note.",
+      "Verify & Delete"
+    );
+    if (!pw) return;
     try {
-      await api(`/api/me/notes/${activeNoteId}`, { method: "DELETE" });
+      await api(`/api/me/notes/${activeNoteId}`, {
+        method: "DELETE",
+        headers: { "X-Confirm-Password": pw },
+      });
       activeNoteId = null;
       $("#notes-detail-view").classList.add("hidden");
       $("#notes-empty-reader").classList.remove("hidden");
@@ -440,8 +449,17 @@
   }
 
   async function handleClearTutor() {
+    const pw = await bridge().askPasswordConfirm?.(
+      "Confirm Chat History Reset",
+      "Re-enter your account password to permanently clear your AI Tutor chat history.",
+      "Verify & Clear"
+    );
+    if (!pw) return;
     try {
-      await api("/api/me/tutor/history", { method: "DELETE" });
+      await api("/api/me/tutor/history", {
+        method: "DELETE",
+        headers: { "X-Confirm-Password": pw },
+      });
       renderTutorMessages([]);
       toast("Tutor chat cleared.");
     } catch (err) {
@@ -562,10 +580,28 @@
   }
 
   async function downloadAdminCsv(endpoint, filename) {
+    const pw = await bridge().askPasswordConfirm?.(
+      "Confirm Admin CSV Export",
+      "Re-enter your admin password to export user/audit log records.",
+      "Verify & Export"
+    );
+    if (!pw) return;
     try {
       const tok = bridge().getToken?.();
-      const res = await fetch(endpoint, { headers: { Authorization: `Bearer ${tok}` } });
-      if (!res.ok) throw new Error("Failed to export CSV.");
+      const res = await fetch(endpoint, {
+        headers: {
+          Authorization: `Bearer ${tok}`,
+          "X-Confirm-Password": pw,
+        },
+      });
+      if (!res.ok) {
+        let msg = "Failed to export CSV.";
+        try {
+          const err = await res.json();
+          msg = err.detail || msg;
+        } catch (_) {}
+        throw new Error(msg);
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

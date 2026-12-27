@@ -888,7 +888,15 @@ def hydrate_admin_logs(limit: int = 300) -> int:
     return loaded
 
 
-def save_session(token: str, student_email: str, created_at: float, last_activity_at: float, timeout_seconds: int, expires_at: float) -> None:
+def save_session(
+    token: str,
+    student_email: str,
+    created_at: float,
+    last_activity_at: float,
+    timeout_seconds: int,
+    expires_at: float,
+    remember_me: bool = False,
+) -> None:
     if not is_enabled() or not token or not student_email:
         return
     try:
@@ -900,6 +908,7 @@ def save_session(token: str, student_email: str, created_at: float, last_activit
                 "last_activity_at": {"doubleValue": float(last_activity_at)},
                 "timeout_seconds": {"integerValue": str(int(timeout_seconds))},
                 "expires_at": {"doubleValue": float(expires_at)},
+                "remember_me": {"booleanValue": bool(remember_me)},
             }
         }
         _fs_request("PATCH", f"{SESSIONS_COLLECTION}/{tid}", body=body, timeout=5)
@@ -945,13 +954,18 @@ def restore_session_if_valid(token: str) -> bool:
         created_at = float((fields.get("created_at") or {}).get("doubleValue") or time.time())
         last_activity_at = float((fields.get("last_activity_at") or {}).get("doubleValue") or time.time())
         timeout_seconds = int((fields.get("timeout_seconds") or {}).get("integerValue") or 600)
+        remember_field = fields.get("remember_me")
+        if remember_field is not None and "booleanValue" in remember_field:
+            remember_me = 1 if remember_field["booleanValue"] else 0
+        else:
+            remember_me = 1 if timeout_seconds >= 86400 else 0
         with db_session() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO sessions (token, student_id, created_at, last_activity_at, timeout_seconds, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO sessions (token, student_id, created_at, last_activity_at, timeout_seconds, expires_at, remember_me)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (token, sid, created_at, last_activity_at, timeout_seconds, expires_at),
+                (token, sid, created_at, last_activity_at, timeout_seconds, expires_at, remember_me),
             )
         return True
     except Exception:

@@ -13,13 +13,14 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .auth import (
+    REMEMBER_ME_DAYS,
     SESSION_TIMEOUT_MINUTES,
     cleanup_expired_sessions,
     create_session,
@@ -30,6 +31,7 @@ from .auth import (
     require_auth_no_touch,
     revoke_session,
     sanitize_student,
+    verify_current_password,
     verify_password,
 )
 from . import activity, courses, email_otp, firestore_sync, gemini_client, youtube_lectures
@@ -102,6 +104,11 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=2, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
+    remember_me: bool = False
+
+
+class VerifyPasswordRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class ForgotPasswordEmailRequest(BaseModel):
@@ -130,6 +137,7 @@ class SettingsUpdateRequest(BaseModel):
     regulation: Optional[str] = Field(default=None, max_length=40)
     target_score: Optional[float] = Field(default=None, ge=40.0, le=100.0)
     attendance_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    current_password: Optional[str] = Field(default=None, max_length=128)
 
 
 class DeleteAccountRequest(BaseModel):
@@ -184,6 +192,7 @@ class SyllabusConfirmRequest(BaseModel):
     use_default: bool = False
     share_college_directory: bool = True
     subjects: List[SyllabusSubjectDraft] = Field(default_factory=list)
+    current_password: Optional[str] = Field(default=None, max_length=128)
 
 
 class NotesTextRequest(BaseModel):
@@ -540,11 +549,11 @@ def login_student(payload: LoginRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     student = dict(row)
-    session_bundle = create_session(student["id"])
+    session_bundle = create_session(student["id"], remember_me=payload.remember_me)
     activity.log_activity(
         student["id"],
         "login",
-        f"Signed in ({student.get('program') or 'B.Tech'} · {student.get('department') or ''})",
+        f"Signed in ({student.get('program') or 'B.Tech'} · {student.get('department') or ''}, {'7-day Remember Me' if payload.remember_me else f'{SESSION_TIMEOUT_MINUTES}m session'})",
         user_email=student["email"],
         user_name=student["name"],
     )
@@ -690,9 +699,24 @@ def heartbeat(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
     return {"student": auth["student"], "session": auth["session"]}
 
 
+@app.post("/api/auth/verify-password")
+def verify_my_password(
+    payload: VerifyPasswordRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """Step-up password verification check before performing sensitive actions."""
+    verify_current_password(auth["student"]["id"], payload.password, action_label="this sensitive action")
+    return {"verified": True}
+
+
 @app.put("/api/auth/settings")
-def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+def update_settings(
+    payload: SettingsUpdateRequest,
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
     sid = auth["student"]["id"]
+    verify_current_password(sid, payload.current_password or x_confirm_password, action_label="profile settings update")
     updates: List[str] = []
     params: List[Any] = []
     effective_prog = courses.normalize_program(payload.program or auth["student"].get("program"))
@@ -759,12 +783,11 @@ def delete_my_account(
 ) -> Dict[str, Any]:
     """Permanently delete the signed-in student account and all private syllabus/score data."""
     sid = auth["student"]["id"]
+    verify_current_password(sid, payload.password, action_label="account deletion")
     with db_session() as conn:
-        row = conn.execute("SELECT id, name, email, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
+        row = conn.execute("SELECT id, name, email FROM students WHERE id = ?", (sid,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Account not found.")
-        if not verify_password(payload.password, row["password_hash"]):
-            raise HTTPException(status_code=401, detail="Incorrect password. Account was not deleted.")
         email_to_delete = row["email"]
         name_to_log = row["name"]
         # ON DELETE CASCADE removes private syllabi, subjects, topics, scores, sessions, notes, tutor chats, streaks
@@ -947,6 +970,7 @@ def lookup_my_college_syllabus(
 @app.post("/api/me/syllabus/confirm")
 def confirm_my_syllabus(
     payload: SyllabusConfirmRequest,
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
     auth: Dict[str, Any] = Depends(require_auth),
 ) -> Dict[str, Any]:
     """Persist confirmed college details & private syllabus; optionally save college+syllabus to directory."""
@@ -957,6 +981,12 @@ def confirm_my_syllabus(
         )
 
     sid = auth["student"]["id"]
+    if auth["student"].get("syllabus_confirmed"):
+        verify_current_password(
+            sid,
+            payload.current_password or x_confirm_password,
+            action_label="syllabus replacement",
+        )
     clean_college = payload.college_name.strip()
     clean_univ = payload.university_name.strip()
     clean_reg = payload.regulation.strip().upper()
@@ -1140,8 +1170,10 @@ def get_my_report(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any
 @app.get("/api/me/export")
 def export_my_report(
     fmt: str = Query(default="csv", pattern="^(csv|json)$"),
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
     auth: Dict[str, Any] = Depends(require_auth),
 ):
+    verify_current_password(auth["student"]["id"], x_confirm_password, action_label="data export")
     report = ml_engine.analyze_student(auth["student"]["id"])
     roll = report["student"]["roll_no"]
     if fmt == "json":
@@ -1766,13 +1798,19 @@ def get_my_short_note(note_id: int, auth: Dict[str, Any] = Depends(require_auth)
 
 
 @app.delete("/api/me/notes/{note_id}")
-def delete_my_short_note(note_id: int, auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+def delete_my_short_note(
+    note_id: int,
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
     sid = auth["student"]["id"]
+    verify_current_password(sid, x_confirm_password, action_label="note deletion")
     with db_session() as conn:
         cur = conn.execute("DELETE FROM short_notes WHERE id = ? AND student_id = ?", (note_id, sid))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Short note not found.")
     firestore_sync.sync_student(sid)
+    activity.log_activity(sid, "note_deleted", f"Deleted AI short note #{note_id}")
     return {"deleted": True, "id": note_id}
 
 
@@ -2011,11 +2049,16 @@ def ask_ai_tutor(
 
 
 @app.delete("/api/me/tutor/history")
-def clear_tutor_history(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+def clear_tutor_history(
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
     sid = auth["student"]["id"]
+    verify_current_password(sid, x_confirm_password, action_label="chat history reset")
     with db_session() as conn:
         conn.execute("DELETE FROM tutor_messages WHERE student_id = ?", (sid,))
     firestore_sync.sync_student(sid)
+    activity.log_activity(sid, "tutor_history_cleared", "Cleared AI Tutor chat history")
     return {"cleared": True}
 
 
@@ -2220,7 +2263,12 @@ def admin_global_logs(
 
 
 @app.get("/api/admin/export/users.csv")
-def admin_export_users_csv(auth: Dict[str, Any] = Depends(require_admin)):
+def admin_export_users_csv(
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
+    auth: Dict[str, Any] = Depends(require_admin),
+):
+    verify_current_password(auth["student"]["id"], x_confirm_password, action_label="admin users CSV export")
+    activity.log_activity(auth["student"]["id"], "admin_export", "Exported users directory CSV")
     data = admin_list_users(q="", program="", auth=auth)["users"]
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -2241,7 +2289,12 @@ def admin_export_users_csv(auth: Dict[str, Any] = Depends(require_admin)):
 
 
 @app.get("/api/admin/export/logs.csv")
-def admin_export_logs_csv(auth: Dict[str, Any] = Depends(require_admin)):
+def admin_export_logs_csv(
+    x_confirm_password: Optional[str] = Header(default=None, alias="X-Confirm-Password"),
+    auth: Dict[str, Any] = Depends(require_admin),
+):
+    verify_current_password(auth["student"]["id"], x_confirm_password, action_label="admin logs CSV export")
+    activity.log_activity(auth["student"]["id"], "admin_export", "Exported activity logs CSV")
     logs = admin_global_logs(event_type="", q="", limit=500, auth=auth)["logs"]
     buf = io.StringIO()
     writer = csv.writer(buf)
