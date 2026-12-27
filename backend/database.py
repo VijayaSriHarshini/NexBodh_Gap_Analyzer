@@ -44,9 +44,10 @@ CREATE TABLE IF NOT EXISTS syllabi (
     college_name TEXT NOT NULL DEFAULT '',
     university_name TEXT NOT NULL DEFAULT '',
     regulation TEXT NOT NULL DEFAULT '',
+    program TEXT NOT NULL DEFAULT 'B.Tech',
     department TEXT NOT NULL DEFAULT 'CSE',
     year_of_study INTEGER NOT NULL DEFAULT 2,
-    semester INTEGER NOT NULL DEFAULT 4,
+    semester INTEGER NOT NULL DEFAULT 1,
     source_type TEXT NOT NULL DEFAULT 'default',
     source_url TEXT NOT NULL DEFAULT '',
     source_filename TEXT NOT NULL DEFAULT '',
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS students (
     name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL DEFAULT '',
+    program TEXT NOT NULL DEFAULT 'B.Tech',
     department TEXT NOT NULL,
     year_of_study INTEGER NOT NULL DEFAULT 2,
     semester INTEGER NOT NULL CHECK(semester BETWEEN 1 AND 8),
@@ -186,12 +188,65 @@ CREATE TABLE IF NOT EXISTS college_catalog (
     college_name TEXT NOT NULL,
     affiliating_university TEXT NOT NULL DEFAULT '',
     regulation TEXT NOT NULL DEFAULT '',
+    program TEXT NOT NULL DEFAULT 'B.Tech',
     department TEXT NOT NULL DEFAULT 'CSE',
     year_of_study INTEGER NOT NULL DEFAULT 2,
     semester INTEGER NOT NULL DEFAULT 1,
     source_filename TEXT NOT NULL DEFAULT '',
     subjects_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS daily_activity (
+    student_id INTEGER NOT NULL,
+    activity_date TEXT NOT NULL,
+    actions_count INTEGER NOT NULL DEFAULT 0,
+    quizzes_count INTEGER NOT NULL DEFAULT 0,
+    practice_count INTEGER NOT NULL DEFAULT 0,
+    notes_count INTEGER NOT NULL DEFAULT 0,
+    tutor_count INTEGER NOT NULL DEFAULT 0,
+    checklist_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (student_id, activity_date),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS short_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    subject_name TEXT NOT NULL DEFAULT 'General',
+    title TEXT NOT NULL,
+    source_filename TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'pdf',
+    language_mode TEXT NOT NULL DEFAULT 'english',
+    notes_json TEXT NOT NULL,
+    source_excerpt TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS tutor_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+    message TEXT NOT NULL,
+    subject_name TEXT NOT NULL DEFAULT '',
+    language_mode TEXT NOT NULL DEFAULT 'auto',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER,
+    user_email TEXT NOT NULL DEFAULT '',
+    user_name TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at_ist TEXT NOT NULL DEFAULT '',
+    created_ts REAL NOT NULL DEFAULT 0,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_quiz_student ON quiz_scores(student_id);
@@ -203,14 +258,20 @@ CREATE INDEX IF NOT EXISTS idx_sessions_student ON sessions(student_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_syllabi_owner ON syllabi(owner_student_id);
 CREATE INDEX IF NOT EXISTS idx_college_catalog_name ON college_catalog(LOWER(college_name));
+CREATE INDEX IF NOT EXISTS idx_short_notes_student ON short_notes(student_id);
+CREATE INDEX IF NOT EXISTS idx_tutor_messages_student ON tutor_messages(student_id);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_ts ON activity_logs(created_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_student ON activity_logs(student_id);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_event ON activity_logs(event_type);
 """
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
-    """Safely migrate older Nexbodh databases to support private college syllabi."""
+    """Safely migrate older Nexbodh databases to support private college syllabi and multi-course programs."""
     existing = {r["name"] for r in conn.execute("PRAGMA table_info(students)").fetchall()}
     migrations = [
         ("password_hash", "ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),
+        ("program", "ALTER TABLE students ADD COLUMN program TEXT NOT NULL DEFAULT 'B.Tech'"),
         ("timeout_minutes", "ALTER TABLE students ADD COLUMN timeout_minutes INTEGER NOT NULL DEFAULT 2"),
         ("is_demo", "ALTER TABLE students ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"),
         ("year_of_study", "ALTER TABLE students ADD COLUMN year_of_study INTEGER NOT NULL DEFAULT 2"),
@@ -222,6 +283,14 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     for col, sql in migrations:
         if col not in existing:
             conn.execute(sql)
+
+    syl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(syllabi)").fetchall()}
+    if "program" not in syl_cols:
+        conn.execute("ALTER TABLE syllabi ADD COLUMN program TEXT NOT NULL DEFAULT 'B.Tech'")
+
+    cat_cols = {r["name"] for r in conn.execute("PRAGMA table_info(college_catalog)").fetchall()}
+    if cat_cols and "program" not in cat_cols:
+        conn.execute("ALTER TABLE college_catalog ADD COLUMN program TEXT NOT NULL DEFAULT 'B.Tech'")
 
     # Migrate subjects table if missing syllabus_id or still has global UNIQUE(code)
     subj_info = conn.execute("PRAGMA table_info(subjects)").fetchall()

@@ -17,6 +17,14 @@ from .database import db_session
 SESSION_TIMEOUT_MINUTES = max(1, min(60, int(os.environ.get("SESSION_TIMEOUT_MINUTES", "2"))))
 SESSION_TIMEOUT_SECONDS = SESSION_TIMEOUT_MINUTES * 60
 
+# Admin allowlist controlled by env var (comma-separated emails)
+_raw_admins = os.environ.get("NEXBODH_ADMIN_EMAILS", "harshinikota07@gmail.com")
+ADMIN_EMAILS = {e.strip().lower() for e in _raw_admins.split(",") if e.strip()}
+
+
+def is_admin_email(email: str | None) -> bool:
+    return bool(email and email.strip().lower() in ADMIN_EMAILS)
+
 
 def sanitize_student(row: Dict[str, Any]) -> Dict[str, Any]:
     """Strip sensitive auth columns and normalize types before returning student payloads."""
@@ -25,7 +33,9 @@ def sanitize_student(row: Dict[str, Any]) -> Dict[str, Any]:
         out["is_demo"] = bool(out["is_demo"])
     if "syllabus_confirmed" in out:
         out["syllabus_confirmed"] = bool(out["syllabus_confirmed"])
+    out["program"] = out.get("program") or "B.Tech"
     out["timeout_minutes"] = SESSION_TIMEOUT_MINUTES
+    out["is_admin"] = is_admin_email(out.get("email"))
     return out
 
 
@@ -110,7 +120,7 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
     query_sql = """
             SELECT s.token, s.student_id, s.created_at, s.last_activity_at,
                    s.timeout_seconds, s.expires_at,
-                   st.id, st.roll_no, st.name, st.email, st.department, st.year_of_study,
+                   st.id, st.roll_no, st.name, st.email, st.program, st.department, st.year_of_study,
                    st.semester, st.college_name, st.regulation, st.syllabus_id,
                    st.syllabus_confirmed, st.attendance_pct, st.target_score,
                    st.is_demo, st.created_at AS student_created_at
@@ -134,9 +144,20 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
             conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
             from . import firestore_sync
             firestore_sync.delete_session(token)
+            try:
+                from . import activity
+                activity.log_activity(
+                    int(row["id"]),
+                    "auto_logout",
+                    f"Session expired after {SESSION_TIMEOUT_MINUTES}m inactivity",
+                    user_email=str(row["email"] or ""),
+                    user_name=str(row["name"] or ""),
+                )
+            except Exception:
+                pass
             raise HTTPException(
                 status_code=401,
-                detail="You were automatically logged out after 2 minutes of inactivity.",
+                detail=f"You were automatically logged out after {SESSION_TIMEOUT_MINUTES} minutes of inactivity.",
             )
 
         timeout_secs = int(row["timeout_seconds"])
@@ -154,6 +175,7 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
         "roll_no": row["roll_no"],
         "name": row["name"],
         "email": row["email"],
+        "program": row["program"] or "B.Tech",
         "department": row["department"],
         "year_of_study": int(row["year_of_study"] or 2),
         "semester": int(row["semester"]),
@@ -165,6 +187,7 @@ def validate_session(token: str, touch: bool = True) -> Dict[str, Any]:
         "target_score": row["target_score"],
         "timeout_minutes": SESSION_TIMEOUT_MINUTES,
         "is_demo": bool(row["is_demo"]),
+        "is_admin": is_admin_email(row["email"]),
         "created_at": row["student_created_at"],
     }
     session_info = {
@@ -187,3 +210,11 @@ def require_auth_no_touch(authorization: Optional[str] = Header(default=None)) -
     """Read session state without resetting inactivity countdown."""
     token = extract_bearer_token(authorization)
     return validate_session(token, touch=False)
+
+
+def require_admin(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    """FastAPI dependency enforcing an active admin session."""
+    auth = require_auth(authorization)
+    if not auth["student"].get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    return auth

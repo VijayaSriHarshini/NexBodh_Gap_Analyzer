@@ -117,9 +117,19 @@
             </div>
           </div>
           <div class="muted-xs" style="margin-top:-4px;line-height:1.4;">Not listed? Type your college name above — you can upload its syllabus PDF next and save it for future students from your college.</div>
-          <div class="form-row-3">
+          <div class="form-row-2">
             <div class="form-field">
-              <label for="reg-dept" class="field-label">Branch</label>
+              <label for="reg-program" class="field-label">Course / Program *</label>
+              <select id="reg-program" class="input">
+                <option value="B.Tech" selected>B.Tech / B.E.</option>
+                <option value="BCA">BCA</option>
+                <option value="BBA">BBA</option>
+                <option value="B.Com">B.Com</option>
+                <option value="MCA">MCA</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="reg-dept" class="field-label">Branch / Specialization</label>
               <select id="reg-dept" class="input">
                 <option value="CSE">CSE</option><option value="IT">IT</option>
                 <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
@@ -127,6 +137,8 @@
                 <option value="CIVIL">CIVIL</option><option value="OTHER">OTHER</option>
               </select>
             </div>
+          </div>
+          <div class="form-row-2">
             <div class="form-field">
               <label for="reg-year" class="field-label">Year</label>
               <select id="reg-year" class="input">
@@ -247,11 +259,17 @@
           </div>
           <div class="form-row-2">
             <div class="form-field">
-              <label for="syl-web-reg" class="field-label">Regulation (optional)</label>
-              <input id="syl-web-reg" type="text" class="input" placeholder="e.g. R22, R23, R20, CBCS" />
+              <label for="syl-web-program" class="field-label">Course / Program</label>
+              <select id="syl-web-program" class="input">
+                <option value="B.Tech" selected>B.Tech / B.E.</option>
+                <option value="BCA">BCA</option>
+                <option value="BBA">BBA</option>
+                <option value="B.Com">B.Com</option>
+                <option value="MCA">MCA</option>
+              </select>
             </div>
             <div class="form-field">
-              <label for="syl-web-dept" class="field-label">Branch</label>
+              <label for="syl-web-dept" class="field-label">Branch / Specialization</label>
               <select id="syl-web-dept" class="input">
                 <option value="CSE">CSE</option><option value="IT">IT</option>
                 <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
@@ -259,6 +277,10 @@
                 <option value="CIVIL">CIVIL</option><option value="OTHER">OTHER</option>
               </select>
             </div>
+          </div>
+          <div class="form-field">
+            <label for="syl-web-reg" class="field-label">Regulation (optional)</label>
+            <input id="syl-web-reg" type="text" class="input" placeholder="e.g. R22, R23, R20, CBCS" />
           </div>
           <div class="form-row-2">
             <div class="form-field">
@@ -315,11 +337,23 @@
               <input id="cfm-reg" type="text" class="input" placeholder="e.g. R22" />
             </div>
           </div>
-          <div class="form-row-3">
+          <div class="form-row-2">
             <div class="form-field">
-              <label for="cfm-dept" class="field-label">Branch</label>
+              <label for="cfm-program" class="field-label">Course / Program</label>
+              <select id="cfm-program" class="input">
+                <option value="B.Tech">B.Tech / B.E.</option>
+                <option value="BCA">BCA</option>
+                <option value="BBA">BBA</option>
+                <option value="B.Com">B.Com</option>
+                <option value="MCA">MCA</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="cfm-dept" class="field-label">Branch / Specialization</label>
               <input id="cfm-dept" type="text" class="input" />
             </div>
+          </div>
+          <div class="form-row-2">
             <div class="form-field">
               <label for="cfm-year" class="field-label">Year</label>
               <select id="cfm-year" class="input">
@@ -404,13 +438,29 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Study Plan</span>
           </button>
+          <button class="nav-pill" data-view="notes" id="tab-notes">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            <span>AI Notes</span>
+          </button>
+          <button class="nav-pill" data-view="tutor" id="tab-tutor">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>AI Tutor</span>
+          </button>
           <button class="nav-pill" data-view="progress" id="tab-progress">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            <span>Progress &amp; Report</span>
+            <span>Progress</span>
+          </button>
+          <button class="nav-pill hidden" data-view="admin" id="tab-admin">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Admin</span>
           </button>
         </nav>
 
         <div class="topbar-actions">
+          <button type="button" id="top-streak-pill" class="streak-pill" title="Daily Learning Streak (IST)">
+            <span class="streak-fire" aria-hidden="true">🔥</span>
+            <span id="top-streak-count">0d</span>
+          </button>
           <div class="profile-picker-wrap">
             <button id="account-menu-btn" class="profile-chip" aria-haspopup="true" aria-expanded="false">
               <span class="avatar-dot" id="top-avatar">N</span>
@@ -708,6 +758,21 @@
           </div>
         </div>
 
+        <div id="streak-card" class="card streak-card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Daily Learning Streak</h2>
+              <p class="card-desc">Active days tracked in IST (quiz, practice, study plan check, AI notes, or tutor doubts)</p>
+            </div>
+            <div class="streak-summary-badges">
+              <span class="streak-stat"><strong id="streak-current">0</strong> day streak</span>
+              <span class="streak-stat muted">Best: <strong id="streak-longest">0</strong>d</span>
+              <span class="streak-stat muted">Total: <strong id="streak-total-days">0</strong>d</span>
+            </div>
+          </div>
+          <div id="streak-days-strip" class="streak-strip" aria-label="30-day study streak calendar"></div>
+        </div>
+
         <div id="progress-kpis" class="kpi-grid"></div>
 
         <div class="card">
@@ -808,6 +873,225 @@
           </div>
         </div>
       </section>
+      <!-- VIEW 5: AI EXAM SHORT NOTES GENERATOR -->
+      <section id="view-notes" class="view" aria-labelledby="heading-notes">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-notes" class="page-title">AI Exam Short Notes</h1>
+            <p class="page-subtitle">Upload your lecture notes PDF or paste text to generate crisp, exam-ready bullets, definitions, 2/5/10-mark Q&amp;A, and flip flashcards — saved privately for you.</p>
+          </div>
+          <div class="header-actions no-print">
+            <span id="notes-ai-badge" class="badge-soft">Gemini API</span>
+          </div>
+        </div>
+
+        <div id="notes-ai-warning" class="cfm-warn-note hidden"></div>
+
+        <div class="grid-notes-layout">
+          <div class="card no-print">
+            <h2 class="card-title">Generate Short Notes</h2>
+            <p class="card-desc">Choose English, Easy Tenglish, or Telugu + English exam revision style.</p>
+            <div class="stacked-form" style="margin-top:12px;">
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="notes-title" class="field-label">Topic / Unit Title</label>
+                  <input id="notes-title" type="text" class="input" placeholder="e.g. Unit 2: CPU Scheduling" />
+                </div>
+                <div class="form-field">
+                  <label for="notes-subject" class="field-label">Subject</label>
+                  <input id="notes-subject" list="notes-subjects-list" type="text" class="input" placeholder="e.g. Operating Systems" />
+                  <datalist id="notes-subjects-list"></datalist>
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="notes-lang" class="field-label">Explanation Style</label>
+                <select id="notes-lang" class="input">
+                  <option value="english" selected>Easy English (Exam-ready bullets)</option>
+                  <option value="tenglish">Easy Tenglish (Telugu in English + technical terms)</option>
+                  <option value="telugu">Telugu + English (Mixed script)</option>
+                </select>
+              </div>
+              <div class="notes-upload-box">
+                <input id="notes-pdf-input" type="file" accept="application/pdf,.pdf" class="hidden" />
+                <button type="button" id="notes-pdf-btn" class="btn btn-primary btn-block">Upload Lecture Notes PDF →</button>
+                <div class="muted-xs" style="margin-top:6px;">Only extracted short notes are stored privately — raw PDF files are never kept.</div>
+              </div>
+              <div class="form-field" style="margin-top:6px;">
+                <label for="notes-text-input" class="field-label">Or paste notes text directly</label>
+                <textarea id="notes-text-input" class="input textarea" rows="5" placeholder="Paste lecture notes, textbook paragraphs, or unit content here…"></textarea>
+              </div>
+              <button type="button" id="notes-text-btn" class="btn btn-secondary btn-block">Generate From Pasted Text</button>
+              <div id="notes-status" class="syl-status hidden"></div>
+            </div>
+
+            <hr class="subtle-hr" />
+            <div class="card-head" style="margin-bottom:8px;">
+              <h3 class="card-title" style="font-size:15px;">Saved Notes Library</h3>
+              <span class="muted-xs" id="notes-count-label">0 saved</span>
+            </div>
+            <div id="notes-library-list" class="notes-library"></div>
+          </div>
+
+          <div class="card notes-reader-card">
+            <div id="notes-empty-reader" class="notes-empty">
+              <div class="notes-empty-icon" aria-hidden="true">📝</div>
+              <h3>Your Exam Short Notes Appear Here</h3>
+              <p class="muted-xs">Upload a notes PDF or select a saved note from your library to view summary, easy bullet points, definitions, formulas/frameworks, 2/5/10-mark Q&amp;A, and flip flashcards.</p>
+            </div>
+            <div id="notes-detail-view" class="hidden">
+              <div class="card-head">
+                <div>
+                  <div class="muted-xs" id="notes-detail-meta"></div>
+                  <h2 class="card-title" id="notes-detail-title"></h2>
+                </div>
+                <div class="header-actions no-print">
+                  <button type="button" id="btn-print-notes" class="btn btn-secondary btn-sm">Print / Save PDF</button>
+                  <button type="button" id="btn-delete-note" class="btn btn-ghost btn-sm danger-text">Delete</button>
+                </div>
+              </div>
+              <div id="notes-rendered-body" class="notes-rendered-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: AI PERSONAL TUTOR & DOUBT SOLVER -->
+      <section id="view-tutor" class="view" aria-labelledby="heading-tutor">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-tutor" class="page-title">AI Personal Tutor &amp; Doubt Solver</h1>
+            <p class="page-subtitle">Ask doubts in English, Tenglish, or Telugu. Grounded in your syllabus, weak topics from your Gap Analyzer, and your saved AI Notes.</p>
+          </div>
+          <div class="header-actions no-print">
+            <span id="tutor-ai-badge" class="badge-soft">Gemini API</span>
+            <button type="button" id="tutor-clear-btn" class="btn btn-secondary btn-sm">Clear Chat</button>
+          </div>
+        </div>
+
+        <div id="tutor-ai-warning" class="cfm-warn-note hidden"></div>
+
+        <div class="card tutor-card">
+          <div class="tutor-controls">
+            <div class="form-field">
+              <label for="tutor-subject" class="field-label">Focus Subject (optional)</label>
+              <select id="tutor-subject" class="input select-compact">
+                <option value="">All my subjects</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="tutor-lang" class="field-label">Reply Language</label>
+              <select id="tutor-lang" class="input select-compact">
+                <option value="auto" selected>Auto (match my message)</option>
+                <option value="tenglish">Easy Tenglish</option>
+                <option value="english">Easy English</option>
+                <option value="telugu">Telugu + English</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="tutor-quick-chips" class="tutor-chips"></div>
+
+          <div id="tutor-messages" class="tutor-messages" aria-live="polite"></div>
+
+          <form id="tutor-form" class="tutor-composer">
+            <textarea id="tutor-input" class="input tutor-textarea" rows="2" placeholder="Ask any doubt… e.g. 'Deadlock conditions easy ga Tenglish lo cheppu' or 'Explain FIFO vs LRU paging with example'" required></textarea>
+            <button type="submit" id="tutor-send-btn" class="btn btn-primary">Ask Tutor →</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW 7: ADMIN USERS & LOG DATA DASHBOARD (hidden unless student.is_admin === true) -->
+      <section id="view-admin" class="view" aria-labelledby="heading-admin">
+        <div class="page-header">
+          <div>
+            <h1 id="heading-admin" class="page-title">Admin Users &amp; Activity Logs</h1>
+            <p class="page-subtitle">Monitor registered students, course breakdown, streaks, AI usage, and real-time audit logs.</p>
+          </div>
+          <div class="header-actions no-print">
+            <button type="button" id="admin-refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+            <button type="button" id="admin-export-users-btn" class="btn btn-secondary btn-sm">Export Users CSV</button>
+            <button type="button" id="admin-export-logs-btn" class="btn btn-primary btn-sm">Export Logs CSV</button>
+          </div>
+        </div>
+
+        <div id="admin-kpis" class="kpi-grid"></div>
+
+        <div class="grid-two-equal">
+          <div class="card">
+            <h2 class="card-title">Students by Program</h2>
+            <div id="admin-program-breakdown" class="admin-pills-wrap" style="margin-top:10px;"></div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">Top Colleges</h2>
+            <div id="admin-colleges-breakdown" class="admin-pills-wrap" style="margin-top:10px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">All Registered Users</h2>
+              <p class="card-desc">Click any user row to inspect their quizzes, saved notes, tutor doubts, and full activity log</p>
+            </div>
+            <div class="admin-filter-row">
+              <input id="admin-user-search" type="search" class="input select-compact" placeholder="Search name, email, college…" />
+              <select id="admin-program-filter" class="select-compact">
+                <option value="">All Programs</option>
+                <option value="B.Tech">B.Tech</option>
+                <option value="BCA">BCA</option>
+                <option value="BBA">BBA</option>
+                <option value="B.Com">B.Com</option>
+                <option value="MCA">MCA</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Program</th>
+                  <th>College</th>
+                  <th>Quizzes / Avg</th>
+                  <th>Notes / Doubts</th>
+                  <th>Streak</th>
+                  <th>Last Active (IST)</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Global Activity Log Feed</h2>
+              <p class="card-desc">Registrations, logins, auto-logouts, syllabus confirmations, quizzes, AI notes &amp; doubts (persisted in Firestore)</p>
+            </div>
+            <div class="admin-filter-row">
+              <input id="admin-log-search" type="search" class="input select-compact" placeholder="Filter logs…" />
+              <select id="admin-event-filter" class="select-compact">
+                <option value="">All Events</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time (IST)</th>
+                  <th>Event</th>
+                  <th>User</th>
+                  <th>Summary</th>
+                </tr>
+              </thead>
+              <tbody id="admin-logs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="footer no-print">
@@ -849,13 +1133,23 @@
         </button>
       </div>
       <form id="form-settings" class="stacked-form">
+        <div class="form-field">
+          <label for="set-name" class="field-label">Full Name</label>
+          <input id="set-name" type="text" class="input" required />
+        </div>
         <div class="form-row-2">
           <div class="form-field">
-            <label for="set-name" class="field-label">Full Name</label>
-            <input id="set-name" type="text" class="input" required />
+            <label for="set-program" class="field-label">Course / Program</label>
+            <select id="set-program" class="input">
+              <option value="B.Tech">B.Tech / B.E.</option>
+              <option value="BCA">BCA</option>
+              <option value="BBA">BBA</option>
+              <option value="B.Com">B.Com</option>
+              <option value="MCA">MCA</option>
+            </select>
           </div>
           <div class="form-field">
-            <label for="set-dept" class="field-label">Branch</label>
+            <label for="set-dept" class="field-label">Branch / Specialization</label>
             <select id="set-dept" class="input">
               <option value="CSE">CSE</option><option value="IT">IT</option>
               <option value="ECE">ECE</option><option value="AI-DS">AI-DS</option>
@@ -931,9 +1225,26 @@
     </div>
   </div>
 
+  <!-- Admin User Detail & Log Inspector Modal -->
+  <div id="admin-user-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="admin-user-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="admin-user-modal-title" class="modal-title">User Log Details</h2>
+          <p class="card-desc" id="admin-user-modal-sub"></p>
+        </div>
+        <button id="admin-user-close-btn" class="icon-btn" aria-label="Close user inspector">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="admin-user-detail-body" class="admin-detail-body"></div>
+    </div>
+  </div>
+
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="/static/charts.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/v4_features.js"></script>
 </body>
 </html>

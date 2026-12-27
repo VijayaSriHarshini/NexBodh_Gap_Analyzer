@@ -192,10 +192,12 @@ _YR_TOKEN = r"(?:IV|III|II|I|4th|3rd|2nd|1st|Fourth|Third|Second|First|[1-4])"
 _SM_TOKEN = r"(?:II|I|2nd|1st|Second|First|[1-2])"
 _OV_TOKEN = r"(?:VIII|VII|VI|IV|V|III|II|I|8th|7th|6th|5th|4th|3rd|2nd|1st|Eighth|Seventh|Sixth|Fifth|Fourth|Third|Second|First|[1-8])"
 
-# 1. "II Year II Sem", "II B.Tech. II Sem.", "B.Tech II Year - II Semester", "Second Year Second Semester"
+_DEG_TOKEN = r"(?:b\.?\s*tech\.?|b\.?\s*e\.?|m\.?\s*tech\.?|b\.?\s*c\.?\s*a\.?|b\.?\s*b\.?\s*a\.?|b\.?\s*com\.?|m\.?\s*c\.?\s*a\.?|m\.?\s*b\.?\s*a\.?|b\.?\s*sc\.?)"
+
+# 1. "II Year II Sem", "II B.Tech. II Sem.", "II BCA II Sem.", "I MCA - II Semester", "Second Year Second Semester"
 _HEAD_YR_SEM_RE = re.compile(
-    rf"(?:^|\b(?:b\.?\s*tech|b\.?\s*e|m\.?\s*tech|course\s+structure|syllabus)\b[^\n]{{0,20}}|\s)"
-    rf"\b({_YR_TOKEN})\.?\s*(?:year|yr|b\.?\s*tech\.?|b\.?\s*e\.?)\.?(?:\s+(?:year|yr|b\.?\s*tech\.?|b\.?\s*e\.?)\.?)?\s*[-–—:,/]?\s*"
+    rf"(?:^|\b(?:{_DEG_TOKEN}|course\s+structure|syllabus)\b[^\n]{{0,24}}|\s)"
+    rf"\b({_YR_TOKEN})\.?\s*(?:year|yr|{_DEG_TOKEN})(?:\s+(?:year|yr|{_DEG_TOKEN}))?\s*[-–—:,/]?\s*"
     rf"(?:({_SM_TOKEN})\.?\s*(?:sem(?:ester)?\b\.?)|(?:sem(?:ester)?\b\.?\s*[-–—:]?\s*({_SM_TOKEN})\b))",
     re.IGNORECASE,
 )
@@ -206,19 +208,19 @@ _HEAD_YR_KW_RE = re.compile(
 )
 # 3. Compact pair: "II-II", "2-2", "II.II", "2/2", "II - 2"
 _HEAD_PAIR_RE = re.compile(
-    rf"^\s*(?:b\.?\s*tech\.?\s*)?(?:course\s+structure\s*(?:for|of)?\s*)?\b({_YR_TOKEN})\s*[-/.]\s*({_SM_TOKEN})\b"
-    rf"(?:\s*(?:sem(?:ester)?\.?|b\.?\s*tech\.?|syllabus|course\s+structure|scheme|cse|ece|eee|it|mech|civil|ai[- ]?ds|csm|csd))?\s*[:\-–—]?\s*$",
+    rf"^\s*(?:{_DEG_TOKEN}\s*)?(?:course\s+structure\s*(?:for|of)?\s*)?\b({_YR_TOKEN})\s*[-/.]\s*({_SM_TOKEN})\b"
+    rf"(?:\s*(?:sem(?:ester)?\.?|{_DEG_TOKEN}|syllabus|course\s+structure|scheme|cse|ece|eee|it|mech|civil|ai[- ]?ds|csm|csd|general|computers|finance|marketing|hr|honors))?\s*[:\-–—]?\s*$",
     re.IGNORECASE,
 )
-# 4. Overall semester: "IV Semester", "Semester IV", "Sem-4", "4th Sem"
+# 4. Overall semester: "IV Semester", "Semester IV", "Sem-4", "4th Sem", "B.Com. III Sem."
 _HEAD_OV_SEM_RE = re.compile(
-    rf"^\s*(?:(?:b\.?\s*tech\.?|b\.?\s*e\.?)\s*[-–—]?\s*)?(?:sem(?:ester)?\.?\s*[-–—:.]?\s*({_OV_TOKEN})|({_OV_TOKEN})\s*(?:sem(?:ester)?\.?))\s*(?:syllabus|course\s+structure|scheme)?\s*[:\-–—]?\s*$",
+    rf"^\s*(?:{_DEG_TOKEN}\s*(?:\([a-z\s&]+\)\s*)?[-–—]?\s*)?(?:sem(?:ester)?\.?\s*[-–—:.]?\s*({_OV_TOKEN})|({_OV_TOKEN})\s*(?:sem(?:ester)?\.?))\s*(?:syllabus|course\s+structure|scheme)?\s*[:\-–—]?\s*$",
     re.IGNORECASE,
 )
 
 # Abbreviations whose periods should not be treated as prose sentence endings
 _ABBREV_DOT_RE = re.compile(
-    r"\b(?:b\.?\s*tech|b\.?\s*e|m\.?\s*tech|m\.?\s*e|sem|yr|no|st|nd|rd|th|vol|ch|fig|ed|dr|prof|dept|engg)\.",
+    r"\b(?:b\.?\s*tech|b\.?\s*e|m\.?\s*tech|m\.?\s*e|b\.?\s*com|b\.?\s*c\.?\s*a|b\.?\s*b\.?\s*a|m\.?\s*c\.?\s*a|m\.?\s*b\.?\s*a|b\.?\s*sc|sem|yr|no|st|nd|rd|th|vol|ch|fig|ed|dr|prof|dept|engg|gen|comp)\.",
     re.IGNORECASE,
 )
 

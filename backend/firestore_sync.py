@@ -26,6 +26,7 @@ from .database import db_session
 USERS_COLLECTION = "nexbodh_users"
 SESSIONS_COLLECTION = "nexbodh_sessions"
 COLLEGES_COLLECTION = "nexbodh_colleges"
+ADMIN_LOGS_COLLECTION = "nexbodh_admin_logs"
 METADATA_TOKEN_URL = (
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 )
@@ -160,6 +161,7 @@ def _export_student_snapshot(student_id: int) -> Optional[Dict[str, Any]]:
                     "college_name": syl_row["college_name"],
                     "university_name": syl_row["university_name"],
                     "regulation": syl_row["regulation"],
+                    "program": syl_row["program"] if "program" in syl_row.keys() else "B.Tech",
                     "department": syl_row["department"],
                     "year_of_study": syl_row["year_of_study"],
                     "semester": syl_row["semester"],
@@ -256,13 +258,58 @@ def _export_student_snapshot(student_id: int) -> Optional[Dict[str, Any]]:
             ).fetchall()
         ]
 
+        daily_act = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT activity_date, actions_count, quizzes_count, practice_count,
+                       notes_count, tutor_count, checklist_count, updated_at
+                FROM daily_activity
+                WHERE student_id = ?
+                ORDER BY activity_date ASC
+                """,
+                (student_id,),
+            ).fetchall()
+        ]
+
+        short_notes = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT subject_name, title, source_filename, source_type, language_mode,
+                       notes_json, source_excerpt, created_at
+                FROM short_notes
+                WHERE student_id = ?
+                ORDER BY id DESC
+                LIMIT 60
+                """,
+                (student_id,),
+            ).fetchall()
+        ]
+
+        tutor_msgs = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT role, message, subject_name, language_mode, created_at
+                FROM tutor_messages
+                WHERE student_id = ?
+                ORDER BY id DESC
+                LIMIT 120
+                """,
+                (student_id,),
+            ).fetchall()
+        ]
+        tutor_msgs.reverse()
+
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "student": {
             "roll_no": st["roll_no"],
             "name": st["name"],
             "email": st["email"],
             "password_hash": st["password_hash"],
+            "program": st.get("program") or "B.Tech",
             "department": st["department"],
             "year_of_study": int(st.get("year_of_study") or 2),
             "semester": int(st["semester"]),
@@ -280,6 +327,9 @@ def _export_student_snapshot(student_id: int) -> Optional[Dict[str, Any]]:
         "practice_sessions": practice,
         "resource_progress": res_prog,
         "study_plan_checks": checks,
+        "daily_activity": daily_act,
+        "short_notes": short_notes,
+        "tutor_messages": tutor_msgs,
         "updated_at": time.time(),
     }
 
@@ -303,14 +353,14 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
             conn.execute(
                 """
                 UPDATE students
-                SET roll_no = ?, name = ?, password_hash = ?, department = ?,
+                SET roll_no = ?, name = ?, password_hash = ?, program = ?, department = ?,
                     year_of_study = ?, semester = ?, college_name = ?, regulation = ?,
                     syllabus_confirmed = ?, attendance_pct = ?, target_score = ?,
                     timeout_minutes = ?
                 WHERE id = ?
                 """,
                 (
-                    st["roll_no"], st["name"], st["password_hash"], st["department"],
+                    st["roll_no"], st["name"], st["password_hash"], st.get("program") or "B.Tech", st["department"],
                     int(st.get("year_of_study") or 2), int(st["semester"]),
                     st.get("college_name") or "", st.get("regulation") or "",
                     int(bool(st.get("syllabus_confirmed"))), float(st.get("attendance_pct", 80.0)),
@@ -322,6 +372,9 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
             conn.execute("DELETE FROM practice_sessions WHERE student_id = ?", (sid,))
             conn.execute("DELETE FROM resource_progress WHERE student_id = ?", (sid,))
             conn.execute("DELETE FROM study_plan_checks WHERE student_id = ?", (sid,))
+            conn.execute("DELETE FROM daily_activity WHERE student_id = ?", (sid,))
+            conn.execute("DELETE FROM short_notes WHERE student_id = ?", (sid,))
+            conn.execute("DELETE FROM tutor_messages WHERE student_id = ?", (sid,))
             if old_syl_id is not None:
                 conn.execute("UPDATE students SET syllabus_id = NULL WHERE id = ?", (sid,))
                 conn.execute("DELETE FROM syllabi WHERE id = ? AND owner_student_id = ?", (old_syl_id, sid))
@@ -333,13 +386,13 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
             cur = conn.execute(
                 """
                 INSERT INTO students (
-                    roll_no, name, email, password_hash, department, year_of_study,
+                    roll_no, name, email, password_hash, program, department, year_of_study,
                     semester, college_name, regulation, syllabus_id, syllabus_confirmed,
                     attendance_pct, target_score, timeout_minutes, is_demo, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, COALESCE(NULLIF(?, ''), datetime('now')))
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, COALESCE(NULLIF(?, ''), datetime('now')))
                 """,
                 (
-                    roll_no, st["name"], email, st["password_hash"], st["department"],
+                    roll_no, st["name"], email, st["password_hash"], st.get("program") or "B.Tech", st["department"],
                     int(st.get("year_of_study") or 2), int(st["semester"]),
                     st.get("college_name") or "", st.get("regulation") or "",
                     int(bool(st.get("syllabus_confirmed"))), float(st.get("attendance_pct", 80.0)),
@@ -361,13 +414,14 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
                 """
                 INSERT INTO syllabi (
                     owner_student_id, college_name, university_name, regulation,
-                    department, year_of_study, semester, source_type, source_url,
+                    program, department, year_of_study, semester, source_type, source_url,
                     source_filename, confirmed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid, sm.get("college_name", ""), sm.get("university_name", ""),
-                    sm.get("regulation", ""), sm.get("department", st["department"]),
+                    sm.get("regulation", ""), sm.get("program") or st.get("program") or "B.Tech",
+                    sm.get("department", st["department"]),
                     int(sm.get("year_of_study") or st.get("year_of_study") or 2),
                     int(sm.get("semester") or st["semester"]),
                     sm.get("source_type", "manual"), sm.get("source_url", ""),
@@ -522,6 +576,59 @@ def _import_student_snapshot(snap: Dict[str, Any]) -> Optional[int]:
                 """,
                 (sid, pair[1], int(bool(chk.get("completed"))), chk.get("updated_at") or ""),
             )
+
+        # Restore daily learning streak buckets
+        for da in snap.get("daily_activity") or []:
+            d_str = da.get("activity_date")
+            if not d_str:
+                continue
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO daily_activity (
+                    student_id, activity_date, actions_count, quizzes_count, practice_count,
+                    notes_count, tutor_count, checklist_count, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+                """,
+                (
+                    sid, d_str, int(da.get("actions_count", 0)), int(da.get("quizzes_count", 0)),
+                    int(da.get("practice_count", 0)), int(da.get("notes_count", 0)),
+                    int(da.get("tutor_count", 0)), int(da.get("checklist_count", 0)),
+                    da.get("updated_at") or "",
+                ),
+            )
+
+        # Restore AI short notes (preserve newest-first ordering by inserting reversed)
+        for nt in reversed(snap.get("short_notes") or []):
+            conn.execute(
+                """
+                INSERT INTO short_notes (
+                    student_id, subject_name, title, source_filename, source_type,
+                    language_mode, notes_json, source_excerpt, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+                """,
+                (
+                    sid, nt.get("subject_name", "General"), nt.get("title", "Untitled Notes"),
+                    nt.get("source_filename", ""), nt.get("source_type", "pdf"),
+                    nt.get("language_mode", "english"), nt.get("notes_json", "{}"),
+                    nt.get("source_excerpt", ""), nt.get("created_at") or "",
+                ),
+            )
+
+        # Restore AI tutor messages
+        for tm in snap.get("tutor_messages") or []:
+            role = tm.get("role")
+            if role not in ("user", "assistant"):
+                continue
+            conn.execute(
+                """
+                INSERT INTO tutor_messages (student_id, role, message, subject_name, language_mode, created_at)
+                VALUES (?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+                """,
+                (
+                    sid, role, tm.get("message", ""), tm.get("subject_name", ""),
+                    tm.get("language_mode", "auto"), tm.get("created_at") or "",
+                ),
+            )
     return sid
 
 
@@ -535,10 +642,22 @@ def sync_student(student_id: int) -> bool:
             return False
         email = snap["student"]["email"]
         doc_id = _doc_hash(email)
+        payload = json.dumps(snap, separators=(",", ":"))
+        # Respect Firestore's hard 1 MiB document ceiling by trimming oldest excerpts/messages only if needed
+        if len(payload.encode("utf-8")) > 900_000:
+            for nt in snap.get("short_notes") or []:
+                nt["source_excerpt"] = (nt.get("source_excerpt") or "")[:400]
+            payload = json.dumps(snap, separators=(",", ":"))
+        while len(payload.encode("utf-8")) > 900_000 and len(snap.get("tutor_messages") or []) > 20:
+            snap["tutor_messages"] = snap["tutor_messages"][10:]
+            payload = json.dumps(snap, separators=(",", ":"))
+        while len(payload.encode("utf-8")) > 900_000 and len(snap.get("short_notes") or []) > 5:
+            snap["short_notes"].pop()
+            payload = json.dumps(snap, separators=(",", ":"))
         body = {
             "fields": {
                 "email_hash": {"stringValue": doc_id},
-                "payload_json": {"stringValue": json.dumps(snap, separators=(",", ":"))},
+                "payload_json": {"stringValue": payload},
                 "updated_at": {"doubleValue": float(snap["updated_at"])},
             }
         }
@@ -615,6 +734,7 @@ def hydrate_all_from_firestore() -> int:
     except Exception as exc:
         _last_status["last_error"] = str(exc)
     hydrate_college_catalog()
+    hydrate_admin_logs()
     return loaded
 
 
@@ -664,15 +784,16 @@ def hydrate_college_catalog() -> int:
                             """
                             INSERT OR REPLACE INTO college_catalog (
                                 catalog_key, college_name, affiliating_university, regulation,
-                                department, year_of_study, semester, source_filename,
+                                program, department, year_of_study, semester, source_filename,
                                 subjects_json, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                             """,
                             (
                                 entry["catalog_key"],
                                 entry["college_name"],
                                 entry.get("affiliating_university", ""),
                                 entry.get("regulation", ""),
+                                entry.get("program", "B.Tech"),
                                 entry.get("department", "CSE"),
                                 int(entry.get("year_of_study", 2)),
                                 int(entry.get("semester", 1)),
@@ -686,6 +807,79 @@ def hydrate_college_catalog() -> int:
             page_token = resp.get("nextPageToken")
             if not page_token:
                 break
+    except Exception as exc:
+        _last_status["last_error"] = str(exc)
+    return loaded
+
+
+def save_admin_log(entry: Dict[str, Any]) -> bool:
+    """Persist an admin audit log event to Firestore so logs survive Cloud Run restarts."""
+    if not is_enabled():
+        return False
+    try:
+        ts = float(entry.get("created_ts") or time.time())
+        doc_id = f"{int(ts * 1000)}_{_doc_hash(entry.get('user_email', '') + entry.get('event_type', '') + str(ts))[:10]}"
+        body = {
+            "fields": {
+                "event_type": {"stringValue": str(entry.get("event_type") or "")},
+                "created_ts": {"doubleValue": ts},
+                "payload_json": {"stringValue": json.dumps(entry, separators=(",", ":"))},
+            }
+        }
+        _fs_request("PATCH", f"{ADMIN_LOGS_COLLECTION}/{doc_id}", body=body, timeout=5)
+        return True
+    except Exception as exc:
+        _last_status["last_error"] = str(exc)
+        return False
+
+
+def hydrate_admin_logs(limit: int = 300) -> int:
+    """Load persisted admin activity logs from Firestore into SQLite on startup."""
+    if not is_enabled():
+        return 0
+    loaded = 0
+    try:
+        resp = _fs_request("GET", f"{ADMIN_LOGS_COLLECTION}?pageSize={min(300, max(50, limit))}", timeout=12)
+        if not resp:
+            return 0
+        entries: List[Dict[str, Any]] = []
+        for doc in resp.get("documents") or []:
+            raw = ((doc.get("fields") or {}).get("payload_json") or {}).get("stringValue")
+            if not raw:
+                continue
+            try:
+                entries.append(json.loads(raw))
+            except Exception:
+                continue
+        entries.sort(key=lambda e: float(e.get("created_ts") or 0))
+        with db_session() as conn:
+            for e in entries:
+                ts = float(e.get("created_ts") or 0)
+                email = str(e.get("user_email") or "").lower()
+                ev = str(e.get("event_type") or "")
+                exists = conn.execute(
+                    "SELECT 1 FROM activity_logs WHERE ABS(created_ts - ?) < 0.001 AND user_email = ? AND event_type = ?",
+                    (ts, email, ev),
+                ).fetchone()
+                if exists:
+                    continue
+                st_row = conn.execute("SELECT id FROM students WHERE LOWER(email) = ?", (email,)).fetchone() if email else None
+                sid = int(st_row["id"]) if st_row else None
+                conn.execute(
+                    """
+                    INSERT INTO activity_logs (
+                        student_id, user_email, user_name, event_type, summary,
+                        metadata_json, created_at_ist, created_ts
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sid, email, str(e.get("user_name") or ""), ev,
+                        str(e.get("summary") or "")[:400],
+                        json.dumps(e.get("metadata") or {}, separators=(",", ":")),
+                        str(e.get("created_at_ist") or ""), ts,
+                    ),
+                )
+                loaded += 1
     except Exception as exc:
         _last_status["last_error"] = str(exc)
     return loaded

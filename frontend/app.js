@@ -261,8 +261,14 @@
     $("#top-student-name").textContent = s.name;
     $("#acct-name").textContent = s.name;
     const subParts = [s.email || s.roll_no];
+    if (s.program) subParts.push(s.program);
     if (s.college_name) subParts.push(`${s.college_name}${s.regulation ? ` (${s.regulation})` : ""}`);
     $("#acct-email").textContent = subParts.join(" · ");
+    const adminTab = $("#tab-admin");
+    if (adminTab) adminTab.classList.toggle("hidden", !s.is_admin);
+    if (window.NexbodhV4 && typeof window.NexbodhV4.onAuthReady === "function") {
+      window.NexbodhV4.onAuthReady(s, state.curriculum, state.report);
+    }
   }
 
   async function performLogout(bannerMessage = "") {
@@ -313,6 +319,9 @@
     if (viewName === "progress" && state.report) {
       renderProgressView();
       loadStudentHistory();
+    }
+    if (window.NexbodhV4 && typeof window.NexbodhV4.onViewChange === "function") {
+      window.NexbodhV4.onViewChange(viewName, state.student, state.curriculum, state.report);
     }
   }
 
@@ -736,6 +745,7 @@
           confirm_password: regPwConfirm,
           college_name: $("#reg-college").value.trim(),
           regulation: $("#reg-reg").value.trim(),
+          program: $("#reg-program")?.value || "B.Tech",
           department: $("#reg-dept").value,
           year_of_study: Number($("#reg-year").value),
           semester: Number($("#reg-sem").value),
@@ -876,6 +886,7 @@
         body: JSON.stringify({
           college_name: college,
           affiliating_university: $("#syl-web-affil").value.trim(),
+          program: $("#syl-web-program")?.value || "B.Tech",
           department: $("#syl-web-dept").value,
           year_of_study: Number($("#syl-web-year").value),
           semester: Number($("#syl-web-sem").value),
@@ -1127,6 +1138,7 @@
           college_name: college,
           university_name: state.syllabusDraft?.university_name || "",
           regulation: $("#cfm-reg").value.trim(),
+          program: $("#cfm-program")?.value || state.student?.program || "B.Tech",
           department: $("#cfm-dept").value.trim() || "CSE",
           year_of_study: Number($("#cfm-year").value),
           semester: Number($("#cfm-sem").value),
@@ -1190,6 +1202,12 @@
     $("#account-dropdown").classList.add("hidden");
     if (!state.student) return;
     $("#set-name").value = state.student.name;
+    if ($("#set-program")) {
+      $("#set-program").value = state.student.program || "B.Tech";
+      if (window.NexbodhV4?.applyProgramOptions) {
+        window.NexbodhV4.applyProgramOptions("set-program", "set-dept", "set-year", state.student.department);
+      }
+    }
     $("#set-dept").value = state.student.department;
     $("#set-college").value = state.student.college_name || "";
     $("#set-reg").value = state.student.regulation || "";
@@ -1199,7 +1217,7 @@
     $("#set-att").value = state.student.attendance_pct;
     const syl = state.curriculum?.syllabus;
     $("#set-syllabus-summary").textContent = syl
-      ? `${syl.college_name || "Custom College"} · Year ${syl.year_of_study} Sem ${syl.semester}${syl.regulation ? ` (${syl.regulation})` : ""} · ${syl.source_type === "pdf_upload" ? "Private PDF" : syl.source_type === "college_website" ? "College Website" : "Manual"}`
+      ? `${syl.college_name || "Custom College"} · ${syl.program || state.student.program || "B.Tech"} · Year ${syl.year_of_study} Sem ${syl.semester}${syl.regulation ? ` (${syl.regulation})` : ""} · ${syl.source_type === "pdf_upload" ? "Private PDF" : syl.source_type === "college_website" ? "College Website" : "Manual"}`
       : "Default Core CS Curriculum";
     $("#form-delete-account").classList.add("hidden");
     $("#delete-acct-password").value = "";
@@ -1215,6 +1233,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: $("#set-name").value.trim(),
+          program: $("#set-program")?.value || "B.Tech",
           department: $("#set-dept").value,
           college_name: $("#set-college").value.trim(),
           regulation: $("#set-reg").value.trim(),
@@ -2029,6 +2048,16 @@
       $("#csv-file-input").value = "";
     }
   }
+
+  window.NexbodhBridge = {
+    api: (url, opts) => api(url, opts),
+    toast: (msg, isErr) => toast(msg, isErr),
+    switchView: (v) => switchView(v),
+    getToken: () => state.token,
+    getStudent: () => state.student,
+    getCurriculum: () => state.curriculum,
+    getReport: () => state.report,
+  };
 
   document.addEventListener("DOMContentLoaded", bootstrap);
 })();

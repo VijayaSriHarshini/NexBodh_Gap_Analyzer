@@ -1,12 +1,13 @@
 /* Nexbodh Service Worker — caches public app shell only, NEVER private API data */
 
-const CACHE_NAME = "nexbodh-shell-v3";
+const CACHE_NAME = "nexbodh-shell-v4";
 const SHELL_ASSETS = [
   "/",
   "/manifest.json",
   "/static/styles.css",
   "/static/charts.js",
   "/static/app.js",
+  "/static/v4_features.js",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
 ];

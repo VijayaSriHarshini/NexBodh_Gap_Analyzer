@@ -24,22 +24,26 @@ from .auth import (
     cleanup_expired_sessions,
     create_session,
     hash_password,
+    is_admin_email,
+    require_admin,
     require_auth,
     require_auth_no_touch,
     revoke_session,
     sanitize_student,
     verify_password,
 )
+from . import activity, courses, firestore_sync, gemini_client
 from .database import db_session, init_db
 from .ml_engine import ml_engine
 from .question_generator import generate_practice_quiz
-from . import firestore_sync
 from .seed_data import seed_database
 from .syllabus_fetcher import list_known_portals, lookup_syllabus_from_web
-from .syllabus_parser import parse_syllabus_pdf, parse_syllabus_text
+from .syllabus_parser import extract_text_from_pdf, parse_syllabus_pdf, parse_syllabus_text
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
-MAX_SYLLABUS_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
+# Generous technical guardrails only (no artificial daily caps on AI Tutor or Notes)
+MAX_SYLLABUS_PDF_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_NOTES_PDF_BYTES = 50 * 1024 * 1024     # 50 MB
 
 
 @asynccontextmanager
@@ -80,7 +84,8 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=4, max_length=120)
     password: str = Field(..., min_length=6, max_length=128)
     confirm_password: Optional[str] = Field(default=None, max_length=128)
-    department: str = Field(default="CSE", min_length=2, max_length=20)
+    program: str = Field(default="B.Tech", min_length=2, max_length=24)
+    department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(default=2, ge=1, le=4)
     semester: int = Field(default=1, ge=1, le=2)
     college_name: str = Field(default="", max_length=160)
@@ -96,7 +101,8 @@ class LoginRequest(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=100)
-    department: Optional[str] = Field(default=None, min_length=2, max_length=20)
+    program: Optional[str] = Field(default=None, min_length=2, max_length=24)
+    department: Optional[str] = Field(default=None, min_length=2, max_length=24)
     year_of_study: Optional[int] = Field(default=None, ge=1, le=4)
     semester: Optional[int] = Field(default=None, ge=1, le=2)
     college_name: Optional[str] = Field(default=None, max_length=160)
@@ -127,6 +133,7 @@ class SyllabusSubjectDraft(BaseModel):
 class SyllabusLookupRequest(BaseModel):
     college_name: str = Field(..., min_length=2, max_length=160)
     affiliating_university: str = Field(default="", max_length=160)
+    program: str = Field(default="B.Tech", min_length=2, max_length=24)
     department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(..., ge=1, le=4)
     semester: int = Field(..., ge=1, le=2)
@@ -146,6 +153,7 @@ class SyllabusConfirmRequest(BaseModel):
     college_name: str = Field(default="", max_length=160)
     university_name: str = Field(default="", max_length=160)
     regulation: str = Field(default="", max_length=40)
+    program: str = Field(default="B.Tech", min_length=2, max_length=24)
     department: str = Field(default="CSE", min_length=2, max_length=24)
     year_of_study: int = Field(default=2, ge=1, le=4)
     semester: int = Field(default=1, ge=1, le=2)
@@ -155,6 +163,19 @@ class SyllabusConfirmRequest(BaseModel):
     use_default: bool = False
     share_college_directory: bool = True
     subjects: List[SyllabusSubjectDraft] = Field(default_factory=list)
+
+
+class NotesTextRequest(BaseModel):
+    title: str = Field(default="Exam Revision Notes", min_length=2, max_length=140)
+    subject_name: str = Field(default="General", max_length=100)
+    text: str = Field(..., min_length=40, max_length=200000)
+    language_mode: str = Field(default="english", pattern="^(english|tenglish|telugu)$")
+
+
+class TutorAskRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    subject_name: str = Field(default="", max_length=100)
+    language_mode: str = Field(default="auto", pattern="^(auto|english|tenglish|telugu)$")
 
 
 class TopicSelfRate(BaseModel):
@@ -211,11 +232,19 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "service": "Nexbodh",
-        "version": "3.2.0",
+        "version": "4.0.0",
         "session_timeout_minutes": SESSION_TIMEOUT_MINUTES,
+        "ai_configured": gemini_client.is_configured(),
+        "ai_model": gemini_client.get_model_name(),
         "persistent_storage": firestore_sync.get_status(),
         "model_trained_at": bundle.trained_at,
     }
+
+
+@app.get("/api/courses")
+def list_supported_courses() -> Dict[str, Any]:
+    """Return all supported programs (B.Tech, BCA, BBA, B.Com, MCA) and their specializations."""
+    return courses.get_catalog_payload()
 
 
 def _fetch_curriculum_for_syllabus(syllabus_id: Optional[int]) -> Dict[str, Any]:
@@ -394,6 +423,9 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
     # Check Firestore before creating to avoid duplicate emails across cold restarts
     firestore_sync.hydrate_user_by_email(clean_email)
 
+    clean_program = courses.normalize_program(payload.program)
+    clean_year = courses.clamp_year(clean_program, payload.year_of_study)
+
     try:
         with db_session() as conn:
             while conn.execute("SELECT 1 FROM students WHERE roll_no = ?", (roll_no,)).fetchone():
@@ -401,18 +433,19 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
             cur = conn.execute(
                 """
                 INSERT INTO students (
-                    roll_no, name, email, password_hash, department, year_of_study, semester,
+                    roll_no, name, email, password_hash, program, department, year_of_study, semester,
                     college_name, regulation, syllabus_id, syllabus_confirmed,
                     attendance_pct, target_score, timeout_minutes, is_demo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, 0)
                 """,
                 (
                     roll_no,
                     clean_name,
                     clean_email,
                     pw_hash,
+                    clean_program,
                     payload.department.strip().upper(),
-                    payload.year_of_study,
+                    clean_year,
                     payload.semester,
                     payload.college_name.strip(),
                     payload.regulation.strip().upper(),
@@ -427,6 +460,14 @@ def register_student(payload: RegisterRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=409, detail="An account with this email already exists. Try signing in.")
 
     firestore_sync.sync_student(student_id)
+    activity.log_activity(
+        student_id,
+        "register",
+        f"Joined {clean_program} · {payload.department.strip().upper()} (Y{clean_year} S{payload.semester}) — {payload.college_name.strip() or 'College TBD'}",
+        metadata={"program": clean_program, "department": payload.department.strip().upper(), "college": payload.college_name.strip()},
+        user_email=clean_email,
+        user_name=clean_name,
+    )
     session_bundle = create_session(student_id)
     report = ml_engine.analyze_student(student_id)
     return {
@@ -457,6 +498,13 @@ def login_student(payload: LoginRequest) -> Dict[str, Any]:
 
     student = dict(row)
     session_bundle = create_session(student["id"])
+    activity.log_activity(
+        student["id"],
+        "login",
+        f"Signed in ({student.get('program') or 'B.Tech'} · {student.get('department') or ''})",
+        user_email=student["email"],
+        user_name=student["name"],
+    )
     report = ml_engine.analyze_student(student["id"])
     return {
         "token": session_bundle["token"],
@@ -483,15 +531,22 @@ def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depen
     sid = auth["student"]["id"]
     updates: List[str] = []
     params: List[Any] = []
+    effective_prog = courses.normalize_program(payload.program or auth["student"].get("program"))
     if payload.name is not None:
         updates.append("name = ?")
         params.append(payload.name.strip())
+    if payload.program is not None:
+        updates.append("program = ?")
+        params.append(effective_prog)
     if payload.department is not None:
         updates.append("department = ?")
         params.append(payload.department.strip().upper())
     if payload.year_of_study is not None:
         updates.append("year_of_study = ?")
-        params.append(payload.year_of_study)
+        params.append(courses.clamp_year(effective_prog, payload.year_of_study))
+    elif payload.program is not None:
+        updates.append("year_of_study = ?")
+        params.append(courses.clamp_year(effective_prog, auth["student"].get("year_of_study", 1)))
     if payload.semester is not None:
         updates.append("semester = ?")
         params.append(payload.semester)
@@ -513,13 +568,22 @@ def update_settings(payload: SettingsUpdateRequest, auth: Dict[str, Any] = Depen
         with db_session() as conn:
             conn.execute(f"UPDATE students SET {', '.join(updates)} WHERE id = ?", params)
         firestore_sync.sync_student(sid)
+        activity.log_activity(sid, "settings_updated", f"Updated profile settings ({effective_prog})")
 
     report = ml_engine.analyze_student(sid)
+    report["student"]["is_admin"] = is_admin_email(report["student"].get("email"))
     return {"student": report["student"], "session": auth["session"], "report": report}
 
 
 @app.post("/api/auth/logout")
 def logout_student(auth: Dict[str, Any] = Depends(require_auth_no_touch)) -> Dict[str, Any]:
+    activity.log_activity(
+        auth["student"]["id"],
+        "logout",
+        "Signed out manually",
+        user_email=auth["student"]["email"],
+        user_name=auth["student"]["name"],
+    )
     revoke_session(auth["token"])
     return {"logged_out": True}
 
@@ -532,14 +596,16 @@ def delete_my_account(
     """Permanently delete the signed-in student account and all private syllabus/score data."""
     sid = auth["student"]["id"]
     with db_session() as conn:
-        row = conn.execute("SELECT id, email, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
+        row = conn.execute("SELECT id, name, email, password_hash FROM students WHERE id = ?", (sid,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Account not found.")
         if not verify_password(payload.password, row["password_hash"]):
             raise HTTPException(status_code=401, detail="Incorrect password. Account was not deleted.")
         email_to_delete = row["email"]
-        # ON DELETE CASCADE removes private syllabi, subjects, topics, scores, sessions, and plans
+        name_to_log = row["name"]
+        # ON DELETE CASCADE removes private syllabi, subjects, topics, scores, sessions, notes, tutor chats, streaks
         conn.execute("DELETE FROM students WHERE id = ?", (sid,))
+    activity.log_activity(None, "account_deleted", "Account permanently deleted by user", user_email=email_to_delete, user_name=name_to_log)
     firestore_sync.delete_session(auth["token"])
     firestore_sync.delete_student_by_email(email_to_delete)
     ml_engine.train()
@@ -620,11 +686,12 @@ def parse_my_syllabus_text(
     return parsed
 
 
-def _make_catalog_key(college_name: str, regulation: str, dept: str, year: int, sem: int) -> str:
-    c_norm = "".join(ch for ch in (college_name or "").lower() if ch.isalnum())[:60]
+def _make_catalog_key(college_name: str, program: str, regulation: str, dept: str, year: int, sem: int) -> str:
+    c_norm = "".join(ch for ch in (college_name or "").lower() if ch.isalnum())[:50]
+    p_norm = "".join(ch for ch in (program or "btech").lower() if ch.isalnum())[:12]
     r_norm = "".join(ch for ch in (regulation or "").lower() if ch.isalnum())[:20] or "any"
     d_norm = "".join(ch for ch in (dept or "cse").lower() if ch.isalnum())[:12]
-    return f"{c_norm}|{r_norm}|{d_norm}|{year}-{sem}"
+    return f"{c_norm}|{p_norm}|{r_norm}|{d_norm}|{year}-{sem}"
 
 
 @app.post("/api/me/syllabus/lookup")
@@ -634,6 +701,8 @@ def lookup_my_college_syllabus(
 ) -> Dict[str, Any]:
     """Check community-added colleges first, then official university portals."""
     clean_college = payload.college_name.strip()
+    clean_program = courses.normalize_program(payload.program)
+    clean_year = courses.clamp_year(clean_program, payload.year_of_study)
     clean_reg = payload.regulation.strip().upper()
     clean_dept = payload.department.strip().upper()
 
@@ -645,13 +714,14 @@ def lookup_my_college_syllabus(
                 """
                 SELECT * FROM college_catalog
                 WHERE (LOWER(college_name) = ? OR LOWER(college_name) LIKE ?)
+                  AND UPPER(COALESCE(program, 'B.Tech')) = UPPER(?)
                   AND UPPER(department) = ?
                   AND year_of_study = ?
                   AND semester = ?
                 ORDER BY CASE WHEN UPPER(regulation) = ? THEN 0 ELSE 1 END, updated_at DESC
                 LIMIT 1
                 """,
-                (c_low, f"%{c_low}%", clean_dept, payload.year_of_study, payload.semester, clean_reg),
+                (c_low, f"%{c_low}%", clean_program, clean_dept, clean_year, payload.semester, clean_reg),
             ).fetchall()
         if rows:
             cat = rows[0]
@@ -664,6 +734,7 @@ def lookup_my_college_syllabus(
                     "college_name": cat["college_name"],
                     "entered_college_name": clean_college,
                     "university_name": cat["affiliating_university"] or "",
+                    "program": cat["program"] if "program" in cat.keys() else clean_program,
                     "department": cat["department"],
                     "year_of_study": int(cat["year_of_study"]),
                     "semester": int(cat["semester"]),
@@ -679,7 +750,7 @@ def lookup_my_college_syllabus(
                     "total_subjects": len(subjects),
                     "total_topics": sum(len(s.get("topics") or []) for s in subjects),
                     "message": (
-                        f"Found a saved syllabus for {cat['college_name']} (Year {cat['year_of_study']} Sem {cat['semester']} {cat['department']})"
+                        f"Found a saved syllabus for {cat['college_name']} ({clean_program} · Year {cat['year_of_study']} Sem {cat['semester']} {cat['department']})"
                         " added by an earlier student! Please confirm your college details and subjects before proceeding."
                     ),
                 }
@@ -687,13 +758,15 @@ def lookup_my_college_syllabus(
     # 2. Fall back to official university portal directory / safe HTTPS fetch
     res = lookup_syllabus_from_web(
         college_name=clean_college,
-        department=clean_dept,
-        year_of_study=payload.year_of_study,
+        department=f"{clean_program} {clean_dept}" if clean_program != "B.Tech" else clean_dept,
+        year_of_study=clean_year,
         semester=payload.semester,
         regulation=clean_reg,
         syllabus_url=payload.syllabus_url,
         affiliating_university=payload.affiliating_university,
     )
+    res["program"] = clean_program
+    res["department"] = clean_dept
     res["source_type"] = "college_website"
     res["private"] = True
     return res
@@ -715,6 +788,8 @@ def confirm_my_syllabus(
     clean_college = payload.college_name.strip()
     clean_univ = payload.university_name.strip()
     clean_reg = payload.regulation.strip().upper()
+    clean_program = courses.normalize_program(payload.program)
+    clean_year = courses.clamp_year(clean_program, payload.year_of_study)
     clean_dept = payload.department.strip().upper()
 
     if not payload.use_default and not payload.subjects:
@@ -735,13 +810,13 @@ def confirm_my_syllabus(
                 """
                 INSERT INTO syllabi (
                     owner_student_id, college_name, university_name, regulation,
-                    department, year_of_study, semester, source_type, source_url,
+                    program, department, year_of_study, semester, source_type, source_url,
                     source_filename, confirmed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 """,
                 (
-                    sid, clean_college, clean_univ, clean_reg, clean_dept,
-                    payload.year_of_study, payload.semester, payload.source_type,
+                    sid, clean_college, clean_univ, clean_reg, clean_program, clean_dept,
+                    clean_year, payload.semester, payload.source_type,
                     payload.source_url.strip(), payload.source_filename.strip(),
                 ),
             )
@@ -812,18 +887,18 @@ def confirm_my_syllabus(
 
             # Save college & syllabus structure (NO personal data) so the next student sees it!
             if payload.share_college_directory and clean_college and catalog_subjects_for_share:
-                cat_key = _make_catalog_key(clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester)
+                cat_key = _make_catalog_key(clean_college, clean_program, clean_reg, clean_dept, clean_year, payload.semester)
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO college_catalog (
                         catalog_key, college_name, affiliating_university, regulation,
-                        department, year_of_study, semester, source_filename,
+                        program, department, year_of_study, semester, source_filename,
                         subjects_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                     """,
                     (
-                        cat_key, clean_college, clean_univ, clean_reg, clean_dept,
-                        payload.year_of_study, payload.semester, payload.source_filename.strip(),
+                        cat_key, clean_college, clean_univ, clean_reg, clean_program, clean_dept,
+                        clean_year, payload.semester, payload.source_filename.strip(),
                         json.dumps(catalog_subjects_for_share),
                     ),
                 )
@@ -831,11 +906,11 @@ def confirm_my_syllabus(
         conn.execute(
             """
             UPDATE students
-            SET college_name = ?, regulation = ?, department = ?,
+            SET college_name = ?, regulation = ?, program = ?, department = ?,
                 year_of_study = ?, semester = ?, syllabus_id = ?, syllabus_confirmed = 1
             WHERE id = ?
             """,
-            (clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester, new_syl_id, sid),
+            (clean_college, clean_reg, clean_program, clean_dept, clean_year, payload.semester, new_syl_id, sid),
         )
 
         if old_syl_id is not None and old_syl_id != new_syl_id:
@@ -845,24 +920,28 @@ def confirm_my_syllabus(
             )
 
     if not payload.use_default and payload.share_college_directory and clean_college and catalog_subjects_for_share:
-        cat_key = _make_catalog_key(clean_college, clean_reg, clean_dept, payload.year_of_study, payload.semester)
+        cat_key = _make_catalog_key(clean_college, clean_program, clean_reg, clean_dept, clean_year, payload.semester)
         firestore_sync.save_college_catalog_entry(
             {
                 "catalog_key": cat_key,
                 "college_name": clean_college,
                 "affiliating_university": clean_univ,
                 "regulation": clean_reg,
+                "program": clean_program,
                 "department": clean_dept,
-                "year_of_study": payload.year_of_study,
+                "year_of_study": clean_year,
                 "semester": payload.semester,
                 "source_filename": payload.source_filename.strip(),
                 "subjects": catalog_subjects_for_share,
             }
         )
+        activity.log_activity(sid, "catalog_added", f"Saved {clean_college} ({clean_program} · {clean_dept} Y{clean_year} S{payload.semester}) to directory")
 
+    activity.log_activity(sid, "syllabus_confirmed", f"Confirmed {clean_program} syllabus ({len(catalog_subjects_for_share) or 'default'} subjects) via {payload.source_type}")
     firestore_sync.sync_student(sid)
     report = ml_engine.analyze_student(sid)
     curriculum = _fetch_curriculum_for_syllabus(new_syl_id)
+    report["student"]["is_admin"] = is_admin_email(report["student"].get("email"))
     report["session"] = auth["session"]
     return {
         "student": report["student"],
@@ -984,8 +1063,11 @@ def toggle_my_checklist(
             """,
             (sid, topic_id, 1 if payload.completed else 0),
         )
+    if payload.completed:
+        activity.record_learning_day(sid, "checklist")
+    activity.log_activity(sid, "checklist_updated", f"Marked topic #{topic_id} {'completed' if payload.completed else 'incomplete'}")
     firestore_sync.sync_student(sid)
-    return {"topic_id": topic_id, "completed": payload.completed}
+    return {"topic_id": topic_id, "completed": payload.completed, "streak": activity.compute_streaks(sid)}
 
 
 @app.post("/api/me/topics/{topic_id}/self-rate")
@@ -1012,6 +1094,8 @@ def self_rate_my_topic(
                 score, pct, float(auth["student"]["attendance_pct"]), date.today().isoformat(),
             ),
         )
+    activity.record_learning_day(sid, "quiz")
+    activity.log_activity(sid, "self_rate", f"Self-rated {t['code']} topic at {pct}%")
     firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
@@ -1084,9 +1168,11 @@ def create_my_score(payload: ScoreCreate, auth: Dict[str, Any] = Depends(require
         )
         score_id = int(cur.lastrowid)
 
+    activity.record_learning_day(sid, "quiz")
+    activity.log_activity(sid, "score_logged", f"Logged {payload.assessment_type}: {payload.assessment_title.strip()} ({pct}%)")
     firestore_sync.sync_student(sid)
     ml_engine.train()
-    return {"id": score_id, "percentage": pct, "session": auth["session"]}
+    return {"id": score_id, "percentage": pct, "streak": activity.compute_streaks(sid), "session": auth["session"]}
 
 
 @app.delete("/api/scores/{score_id}")
@@ -1314,11 +1400,13 @@ def submit_practice_quiz(payload: PracticeSubmit, auth: Dict[str, Any] = Depends
             ),
         )
 
+    activity.record_learning_day(sid, "practice")
+    activity.log_activity(sid, "practice_completed", f"Completed practice quiz ({pct}%)")
     firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
     report["session"] = auth["session"]
-    return {"percentage": pct, "report": report}
+    return {"percentage": pct, "streak": activity.compute_streaks(sid), "report": report}
 
 
 @app.get("/api/practice/diagnostic")
@@ -1411,6 +1499,9 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
             )
 
     correct_count = sum(1 for a in payload.answers if a.correct)
+    diag_pct = round((correct_count / len(payload.answers)) * 100.0, 1)
+    activity.record_learning_day(sid, "practice")
+    activity.log_activity(sid, "diagnostic_completed", f"Completed baseline diagnostic ({correct_count}/{len(payload.answers)} = {diag_pct}%)")
     firestore_sync.sync_student(sid)
     ml_engine.train()
     report = ml_engine.analyze_student(sid)
@@ -1418,9 +1509,570 @@ def submit_diagnostic_quiz(payload: DiagnosticSubmit, auth: Dict[str, Any] = Dep
     return {
         "correct_answers": correct_count,
         "total_questions": len(payload.answers),
-        "percentage": round((correct_count / len(payload.answers)) * 100.0, 1),
+        "percentage": diag_pct,
+        "streak": activity.compute_streaks(sid),
         "report": report,
     }
+
+
+# ---------------------------------------------------------------------
+# Daily Learning Streaks (IST Asia/Kolkata)
+# ---------------------------------------------------------------------
+
+@app.get("/api/me/streak")
+def get_my_streak(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    return activity.compute_streaks(auth["student"]["id"])
+
+
+# ---------------------------------------------------------------------
+# AI Exam Short Notes Generator (Gemini API only, private per student)
+# ---------------------------------------------------------------------
+
+def _serialize_note_row(r: sqlite3.Row, include_body: bool = True) -> Dict[str, Any]:
+    out = {
+        "id": int(r["id"]),
+        "subject_name": r["subject_name"],
+        "title": r["title"],
+        "source_filename": r["source_filename"],
+        "source_type": r["source_type"],
+        "language_mode": r["language_mode"],
+        "created_at": r["created_at"],
+    }
+    if include_body:
+        try:
+            out["notes"] = json.loads(r["notes_json"] or "{}")
+        except Exception:
+            out["notes"] = {}
+    else:
+        try:
+            parsed = json.loads(r["notes_json"] or "{}")
+            out["summary_preview"] = str(parsed.get("summary") or "")[:160]
+            out["bullets_count"] = len(parsed.get("easy_bullets") or [])
+            out["flashcards_count"] = len(parsed.get("flashcards") or [])
+        except Exception:
+            out["summary_preview"] = ""
+            out["bullets_count"] = 0
+            out["flashcards_count"] = 0
+    return out
+
+
+@app.get("/api/me/notes")
+def list_my_short_notes(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM short_notes WHERE student_id = ? ORDER BY id DESC",
+            (sid,),
+        ).fetchall()
+    return {
+        "ai_configured": gemini_client.is_configured(),
+        "ai_model": gemini_client.get_model_name(),
+        "notes": [_serialize_note_row(r, include_body=False) for r in rows],
+    }
+
+
+@app.get("/api/me/notes/{note_id}")
+def get_my_short_note(note_id: int, auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM short_notes WHERE id = ? AND student_id = ?",
+            (note_id, sid),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Short note not found.")
+    return _serialize_note_row(row, include_body=True)
+
+
+@app.delete("/api/me/notes/{note_id}")
+def delete_my_short_note(note_id: int, auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM short_notes WHERE id = ? AND student_id = ?", (note_id, sid))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Short note not found.")
+    firestore_sync.sync_student(sid)
+    return {"deleted": True, "id": note_id}
+
+
+@app.post("/api/me/notes/generate-pdf", status_code=201)
+async def generate_notes_from_pdf(
+    file: UploadFile = File(...),
+    title: str = Form(default=""),
+    subject_name: str = Form(default="General"),
+    language_mode: str = Form(default="english"),
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    filename = (file.filename or "notes.pdf").strip()
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Please upload a valid .pdf notes file.")
+    pdf_bytes = await file.read()
+    if not pdf_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+    if len(pdf_bytes) > MAX_NOTES_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds 50 MB technical upload limit.")
+
+    try:
+        full_text, total_pages, is_scanned = extract_text_from_pdf(pdf_bytes, max_pages=120)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if is_scanned:
+        raise HTTPException(
+            status_code=400,
+            detail="This PDF looks scanned (image-only). Please upload a text-selectable PDF or paste the text directly.",
+        )
+
+    lang = language_mode if language_mode in ("english", "tenglish", "telugu") else "english"
+    clean_title = title.strip() or Path(filename).stem.replace("_", " ").replace("-", " ").title()[:100]
+    clean_subj = subject_name.strip() or "General"
+    program = auth["student"].get("program") or "B.Tech"
+
+    generated = gemini_client.generate_exam_notes(
+        title=clean_title,
+        subject_name=clean_subj,
+        source_text=full_text,
+        language_mode=lang,
+        program=program,
+    )
+
+    sid = auth["student"]["id"]
+    excerpt_for_tutor = full_text[:12000]
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO short_notes (
+                student_id, subject_name, title, source_filename, source_type,
+                language_mode, notes_json, source_excerpt
+            ) VALUES (?, ?, ?, ?, 'pdf', ?, ?, ?)
+            """,
+            (sid, clean_subj, clean_title, filename, lang, json.dumps(generated, ensure_ascii=False), excerpt_for_tutor),
+        )
+        note_id = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM short_notes WHERE id = ?", (note_id,)).fetchone()
+
+    activity.record_learning_day(sid, "notes")
+    activity.log_activity(sid, "notes_generated", f"Generated {lang} exam notes from PDF '{filename}' ({total_pages}p) — {clean_subj}")
+    firestore_sync.sync_student(sid)
+    out = _serialize_note_row(row, include_body=True)
+    out["page_count"] = total_pages
+    out["streak"] = activity.compute_streaks(sid)
+    return out
+
+
+@app.post("/api/me/notes/generate-text", status_code=201)
+def generate_notes_from_text(
+    payload: NotesTextRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    program = auth["student"].get("program") or "B.Tech"
+    clean_title = payload.title.strip()
+    clean_subj = payload.subject_name.strip() or "General"
+    generated = gemini_client.generate_exam_notes(
+        title=clean_title,
+        subject_name=clean_subj,
+        source_text=payload.text,
+        language_mode=payload.language_mode,
+        program=program,
+    )
+
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO short_notes (
+                student_id, subject_name, title, source_filename, source_type,
+                language_mode, notes_json, source_excerpt
+            ) VALUES (?, ?, ?, '', 'text', ?, ?, ?)
+            """,
+            (
+                sid, clean_subj, clean_title, payload.language_mode,
+                json.dumps(generated, ensure_ascii=False), payload.text[:12000],
+            ),
+        )
+        note_id = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM short_notes WHERE id = ?", (note_id,)).fetchone()
+
+    activity.record_learning_day(sid, "notes")
+    activity.log_activity(sid, "notes_generated", f"Generated {payload.language_mode} exam notes '{clean_title}' — {clean_subj}")
+    firestore_sync.sync_student(sid)
+    out = _serialize_note_row(row, include_body=True)
+    out["streak"] = activity.compute_streaks(sid)
+    return out
+
+
+# ---------------------------------------------------------------------
+# AI Personal Tutor & Doubt Solver Chatbot (Gemini API only, TF-IDF grounded)
+# ---------------------------------------------------------------------
+
+def _retrieve_notes_context(student_id: int, query: str, subject_name: str = "") -> str:
+    """Lightweight TF-IDF retrieval over this student's own saved notes excerpts (no extra vector DB)."""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT title, subject_name, source_excerpt, notes_json FROM short_notes WHERE student_id = ? ORDER BY id DESC LIMIT 30",
+            (student_id,),
+        ).fetchall()
+    if not rows:
+        return ""
+    docs: List[str] = []
+    labels: List[str] = []
+    for r in rows:
+        if subject_name and r["subject_name"].lower() != subject_name.lower() and len(rows) > 3:
+            continue
+        blob = (r["source_excerpt"] or "")
+        try:
+            nj = json.loads(r["notes_json"] or "{}")
+            blob = f"{nj.get('summary', '')}\n" + "\n".join(nj.get("easy_bullets") or []) + "\n" + blob
+        except Exception:
+            pass
+        if blob.strip():
+            docs.append(blob[:5000])
+            labels.append(f"[{r['subject_name']} — {r['title']}]")
+    if not docs:
+        return ""
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
+
+        vec = TfidfVectorizer(stop_words="english", max_features=4000)
+        mat = vec.fit_transform(docs + [query])
+        sims = cosine_similarity(mat[-1], mat[:-1]).flatten()
+        ranked = sorted(range(len(docs)), key=lambda i: sims[i], reverse=True)[:3]
+        chunks = []
+        for idx in ranked:
+            if sims[idx] > 0.03 or idx == ranked[0]:
+                chunks.append(f"{labels[idx]}\n{docs[idx][:3500]}")
+        return "\n\n".join(chunks)
+    except Exception:
+        return f"{labels[0]}\n{docs[0][:3500]}"
+
+
+@app.get("/api/me/tutor/history")
+def get_tutor_history(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT id, role, message, subject_name, language_mode, created_at FROM tutor_messages WHERE student_id = ? ORDER BY id ASC LIMIT 120",
+            (sid,),
+        ).fetchall()
+    return {
+        "ai_configured": gemini_client.is_configured(),
+        "ai_model": gemini_client.get_model_name(),
+        "messages": [dict(r) for r in rows],
+    }
+
+
+@app.post("/api/me/tutor/ask")
+def ask_ai_tutor(
+    payload: TutorAskRequest,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    st = auth["student"]
+
+    curriculum = _fetch_curriculum_for_syllabus(st.get("syllabus_id"))
+    subjects_list = [f"{s['name']} ({s['code']})" for s in (curriculum.get("subjects") or [])]
+    report = ml_engine.analyze_student(sid)
+    weak_topics = [
+        f"{g.get('topic_name')} ({g.get('mastery_pct', 0):.0f}%)"
+        for g in (report.get("topic_gaps") or [])[:6]
+        if g.get("mastery_pct", 100) < 75
+    ]
+
+    with db_session() as conn:
+        hist_rows = conn.execute(
+            "SELECT role, message FROM tutor_messages WHERE student_id = ? ORDER BY id DESC LIMIT 12",
+            (sid,),
+        ).fetchall()
+    history = [dict(r) for r in reversed(hist_rows)]
+
+    notes_ctx = _retrieve_notes_context(sid, payload.message, payload.subject_name)
+    reply = gemini_client.answer_student_doubt(
+        question=payload.message,
+        student_context={
+            "program": st.get("program") or "B.Tech",
+            "department": st.get("department") or "",
+            "college_name": st.get("college_name") or "",
+            "year_of_study": st.get("year_of_study") or 1,
+            "semester": st.get("semester") or 1,
+            "focus_subject": payload.subject_name.strip(),
+            "subjects": subjects_list,
+            "weak_topics": weak_topics,
+        },
+        notes_context=notes_ctx,
+        history=history,
+        language_mode=payload.language_mode,
+    )
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO tutor_messages (student_id, role, message, subject_name, language_mode) VALUES (?, 'user', ?, ?, ?)",
+            (sid, payload.message.strip(), payload.subject_name.strip(), payload.language_mode),
+        )
+        cur_a = conn.execute(
+            "INSERT INTO tutor_messages (student_id, role, message, subject_name, language_mode) VALUES (?, 'assistant', ?, ?, ?)",
+            (sid, reply, payload.subject_name.strip(), payload.language_mode),
+        )
+        msg_id = int(cur_a.lastrowid)
+
+    activity.record_learning_day(sid, "tutor")
+    activity.log_activity(
+        sid,
+        "tutor_asked",
+        f"Asked doubt ({payload.language_mode}{' · ' + payload.subject_name.strip() if payload.subject_name.strip() else ''}): {payload.message.strip()[:80]}",
+    )
+    firestore_sync.sync_student(sid)
+    return {
+        "id": msg_id,
+        "reply": reply,
+        "used_notes_context": bool(notes_ctx),
+        "streak": activity.compute_streaks(sid),
+    }
+
+
+@app.delete("/api/me/tutor/history")
+def clear_tutor_history(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    sid = auth["student"]["id"]
+    with db_session() as conn:
+        conn.execute("DELETE FROM tutor_messages WHERE student_id = ?", (sid,))
+    firestore_sync.sync_student(sid)
+    return {"cleared": True}
+
+
+# ---------------------------------------------------------------------
+# Admin Users & Audit Log Dashboard (strictly guarded by require_admin)
+# ---------------------------------------------------------------------
+
+@app.get("/api/admin/overview")
+def admin_overview(auth: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    import time as _time
+    today_ist = activity.ist_today_str()
+    now_ts = _time.time()
+
+    with db_session() as conn:
+        real_where = "LOWER(email) NOT LIKE '%@engcollege.edu' AND LOWER(email) != 'demo@nexbodh.app'"
+        total_users = int(conn.execute(f"SELECT COUNT(*) FROM students WHERE {real_where}").fetchone()[0])
+        active_sessions = int(conn.execute("SELECT COUNT(*) FROM sessions WHERE expires_at > ?", (now_ts,)).fetchone()[0])
+        active_today = int(conn.execute("SELECT COUNT(DISTINCT student_id) FROM daily_activity WHERE activity_date = ?", (today_ist,)).fetchone()[0])
+        total_quizzes = int(conn.execute(f"SELECT COUNT(*) FROM quiz_scores q JOIN students s ON q.student_id = s.id WHERE {real_where.replace('email', 's.email')}").fetchone()[0])
+        total_notes = int(conn.execute("SELECT COUNT(*) FROM short_notes").fetchone()[0])
+        total_doubts = int(conn.execute("SELECT COUNT(*) FROM tutor_messages WHERE role = 'user'").fetchone()[0])
+        total_logs = int(conn.execute("SELECT COUNT(*) FROM activity_logs").fetchone()[0])
+        total_colleges = int(conn.execute("SELECT COUNT(*) FROM college_catalog").fetchone()[0])
+
+        prog_rows = conn.execute(
+            f"SELECT COALESCE(program, 'B.Tech') AS program, COUNT(*) AS cnt FROM students WHERE {real_where} GROUP BY COALESCE(program, 'B.Tech') ORDER BY cnt DESC"
+        ).fetchall()
+        college_rows = conn.execute(
+            f"SELECT CASE WHEN TRIM(college_name) = '' THEN 'Not Set' ELSE college_name END AS college, COUNT(*) AS cnt FROM students WHERE {real_where} GROUP BY college ORDER BY cnt DESC LIMIT 10"
+        ).fetchall()
+
+    return {
+        "total_users": total_users,
+        "active_sessions": active_sessions,
+        "active_today_ist": active_today,
+        "total_quizzes": total_quizzes,
+        "total_notes": total_notes,
+        "total_doubts": total_doubts,
+        "total_logs": total_logs,
+        "community_colleges": total_colleges,
+        "ai_configured": gemini_client.is_configured(),
+        "ai_model": gemini_client.get_model_name(),
+        "persistent_storage": firestore_sync.get_status(),
+        "by_program": [{"program": r["program"], "count": int(r["cnt"])} for r in prog_rows],
+        "top_colleges": [{"college": r["college"], "count": int(r["cnt"])} for r in college_rows],
+    }
+
+
+@app.get("/api/admin/users")
+def admin_list_users(
+    q: str = Query(default="", max_length=120),
+    program: str = Query(default="", max_length=24),
+    auth: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    conds = ["LOWER(s.email) NOT LIKE '%@engcollege.edu'", "LOWER(s.email) != 'demo@nexbodh.app'"]
+    params: List[Any] = []
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        conds.append("(LOWER(s.name) LIKE ? OR LOWER(s.email) LIKE ? OR LOWER(s.college_name) LIKE ? OR LOWER(s.roll_no) LIKE ?)")
+        params.extend([like, like, like, like])
+    if program.strip():
+        conds.append("UPPER(COALESCE(s.program, 'B.Tech')) = UPPER(?)")
+        params.append(program.strip())
+
+    with db_session() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT s.id, s.roll_no, s.name, s.email, COALESCE(s.program, 'B.Tech') AS program,
+                   s.department, s.year_of_study, s.semester, s.college_name, s.regulation,
+                   s.syllabus_confirmed, s.attendance_pct, s.target_score, s.created_at,
+                   (SELECT COUNT(*) FROM quiz_scores q WHERE q.student_id = s.id) AS quizzes_count,
+                   (SELECT ROUND(AVG(q.percentage), 1) FROM quiz_scores q WHERE q.student_id = s.id) AS avg_score,
+                   (SELECT COUNT(*) FROM short_notes n WHERE n.student_id = s.id) AS notes_count,
+                   (SELECT COUNT(*) FROM tutor_messages t WHERE t.student_id = s.id AND t.role = 'user') AS doubts_count,
+                   (SELECT MAX(al.created_at_ist) FROM activity_logs al WHERE al.student_id = s.id) AS last_active_ist
+            FROM students s
+            WHERE {' AND '.join(conds)}
+            ORDER BY s.id DESC
+            """,
+            params,
+        ).fetchall()
+
+    users: List[Dict[str, Any]] = []
+    for r in rows:
+        st = activity.compute_streaks(int(r["id"]))
+        users.append(
+            {
+                "id": int(r["id"]),
+                "roll_no": r["roll_no"],
+                "name": r["name"],
+                "email": r["email"],
+                "program": r["program"],
+                "department": r["department"],
+                "year_of_study": int(r["year_of_study"] or 1),
+                "semester": int(r["semester"] or 1),
+                "college_name": r["college_name"] or "",
+                "regulation": r["regulation"] or "",
+                "syllabus_confirmed": bool(r["syllabus_confirmed"]),
+                "quizzes_count": int(r["quizzes_count"] or 0),
+                "avg_score": float(r["avg_score"]) if r["avg_score"] is not None else None,
+                "notes_count": int(r["notes_count"] or 0),
+                "doubts_count": int(r["doubts_count"] or 0),
+                "current_streak": st["current_streak"],
+                "longest_streak": st["longest_streak"],
+                "active_today": st["active_today"],
+                "last_active_ist": r["last_active_ist"] or "",
+                "created_at": r["created_at"],
+            }
+        )
+    return {"users": users, "total": len(users)}
+
+
+@app.get("/api/admin/users/{user_id}/logs")
+def admin_user_detail_logs(user_id: int, auth: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    with db_session() as conn:
+        st_row = conn.execute(
+            """
+            SELECT id, roll_no, name, email, COALESCE(program, 'B.Tech') AS program,
+                   department, year_of_study, semester, college_name, regulation,
+                   syllabus_id, syllabus_confirmed, attendance_pct, target_score, created_at
+            FROM students WHERE id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if not st_row:
+            raise HTTPException(status_code=404, detail="User not found.")
+
+        quizzes = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT q.assessment_title, q.assessment_type, q.score, q.max_score, q.percentage,
+                       q.taken_date, s.code AS subject_code, t.name AS topic_name
+                FROM quiz_scores q
+                JOIN subjects s ON q.subject_id = s.id
+                JOIN topics t ON q.topic_id = t.id
+                WHERE q.student_id = ?
+                ORDER BY q.id DESC LIMIT 50
+                """,
+                (user_id,),
+            ).fetchall()
+        ]
+        notes = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, subject_name, title, source_filename, source_type, language_mode, created_at FROM short_notes WHERE student_id = ? ORDER BY id DESC LIMIT 40",
+                (user_id,),
+            ).fetchall()
+        ]
+        doubts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT role, message, subject_name, language_mode, created_at FROM tutor_messages WHERE student_id = ? ORDER BY id DESC LIMIT 60",
+                (user_id,),
+            ).fetchall()
+        ]
+        logs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, event_type, summary, metadata_json, created_at_ist FROM activity_logs WHERE student_id = ? OR LOWER(user_email) = LOWER(?) ORDER BY created_ts DESC LIMIT 120",
+                (user_id, st_row["email"]),
+            ).fetchall()
+        ]
+
+    return {
+        "user": dict(st_row),
+        "streak": activity.compute_streaks(user_id),
+        "quizzes": quizzes,
+        "notes": notes,
+        "doubts": doubts,
+        "activity_logs": logs,
+    }
+
+
+@app.get("/api/admin/logs")
+def admin_global_logs(
+    event_type: str = Query(default="", max_length=40),
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=200, ge=10, le=500),
+    auth: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    conds = ["1=1"]
+    params: List[Any] = []
+    if event_type.strip():
+        conds.append("event_type = ?")
+        params.append(event_type.strip())
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        conds.append("(LOWER(user_email) LIKE ? OR LOWER(user_name) LIKE ? OR LOWER(summary) LIKE ?)")
+        params.extend([like, like, like])
+    params.append(limit)
+    with db_session() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT id, student_id, user_email, user_name, event_type, summary, created_at_ist FROM activity_logs WHERE {' AND '.join(conds)} ORDER BY created_ts DESC LIMIT ?",
+                params,
+            ).fetchall()
+        ]
+        ev_types = [r[0] for r in conn.execute("SELECT DISTINCT event_type FROM activity_logs ORDER BY event_type").fetchall()]
+    return {"logs": rows, "event_types": ev_types}
+
+
+@app.get("/api/admin/export/users.csv")
+def admin_export_users_csv(auth: Dict[str, Any] = Depends(require_admin)):
+    data = admin_list_users(q="", program="", auth=auth)["users"]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "Roll No", "Name", "Email", "Program", "Specialization", "Year", "Sem", "College", "Regulation", "Syllabus Confirmed", "Quizzes", "Avg Score", "Notes", "Doubts", "Current Streak", "Longest Streak", "Last Active IST", "Created At"])
+    for u in data:
+        writer.writerow([
+            u["id"], u["roll_no"], u["name"], u["email"], u["program"], u["department"],
+            u["year_of_study"], u["semester"], u["college_name"], u["regulation"],
+            "Yes" if u["syllabus_confirmed"] else "No", u["quizzes_count"], u["avg_score"] if u["avg_score"] is not None else "",
+            u["notes_count"], u["doubts_count"], u["current_streak"], u["longest_streak"], u["last_active_ist"], u["created_at"],
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="nexbodh_users.csv"'},
+    )
+
+
+@app.get("/api/admin/export/logs.csv")
+def admin_export_logs_csv(auth: Dict[str, Any] = Depends(require_admin)):
+    logs = admin_global_logs(event_type="", q="", limit=500, auth=auth)["logs"]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "Timestamp IST", "Event Type", "User Name", "User Email", "Summary"])
+    for l in logs:
+        writer.writerow([l["id"], l["created_at_ist"], l["event_type"], l["user_name"], l["user_email"], l["summary"]])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="nexbodh_activity_logs.csv"'},
+    )
 
 
 # ---------------------------------------------------------------------
