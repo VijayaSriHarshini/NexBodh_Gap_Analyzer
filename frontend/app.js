@@ -833,12 +833,7 @@
       const data = await parseResponseJson(res);
       if (!res.ok) throw new Error(data.detail || "Could not sign in.");
       $("#form-login").reset();
-      await finishAuth(
-        data,
-        rememberMe
-          ? `Welcome back, ${data.student.name}! Staying signed in for 7 days.`
-          : `Welcome back, ${data.student.name}!`
-      );
+      await finishAuth(data, `Welcome back, ${data.student.name}!`);
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove("hidden");
